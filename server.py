@@ -248,17 +248,40 @@ def demo_sessions():
     return sessions
 
 
+def asleep_desktop(known):
+    """Unarchived Claude Desktop chats with no running process (Desktop unloads idle chats, so they
+    have no ~/.claude/sessions file). Shaped like registry entries; `known` = hostSessionIds already listed."""
+    out = []
+    for f in (DESKTOP_DIR / "claude-code-sessions").glob("*/*/local_*.json"):
+        try:
+            d = json.loads(f.read_text())
+            if not isinstance(d, dict) or d.get("isArchived") or d.get("sessionId") in known or not d.get("cliSessionId"):
+                continue
+        except (OSError, ValueError):
+            continue
+        out.append({
+            # Cards and actions are keyed by pid; a stable negative one can never match a real process.
+            "pid": -int(d["sessionId"].replace("-", "")[-12:], 16), "asleep": True,
+            "sessionId": d["cliSessionId"], "cwd": d.get("cwd", ""), "name": d.get("title"),
+            "kind": "interactive", "entrypoint": "claude-desktop", "status": "asleep",
+            "hostSessionId": d["sessionId"], "startedAt": d.get("createdAt"), "updatedAt": d.get("lastActivityAt"),
+        })
+    return out
+
+
 def load_sessions():
     if DEMO:
         return demo_sessions()
-    sessions = []
+    sessions, raw = [], []
     for f in sorted(SESSIONS_DIR.glob("*.json")):
         try:
-            s = json.loads(f.read_text())
+            raw.append(json.loads(f.read_text()))
         except (OSError, ValueError):
             continue
+    raw += asleep_desktop({r.get("hostSessionId") for r in raw})
+    for s in raw:
         pid = s.get("pid")
-        info = ps_info(pid)
+        info = None if s.get("asleep") else ps_info(pid)
         alive = bool(info and "claude" in info[1].lower())
         tty = info[0] if alive and info[0] not in ("??", "") else None
         summ = summarize(transcript_path(s.get("cwd", ""), s.get("sessionId", "")), s.get("cwd", ""))
@@ -280,6 +303,7 @@ def load_sessions():
             "startedAt": s.get("startedAt"),
             "updatedAt": max(filter(None, [s.get("updatedAt"), summ["mtime"]]), default=None),
             "alive": alive,
+            "asleep": bool(s.get("asleep")),
             "tty": tty,
             "firstPrompt": summ["first"],
             "lastPrompt": summ["last"],
@@ -337,7 +361,7 @@ def orca_handle(s):
 
 
 def open_session(s):
-    if s["alive"] and s["entrypoint"] == "claude-desktop":
+    if (s["alive"] or s.get("asleep")) and s["entrypoint"] == "claude-desktop":
         if s.get("hostSessionId"):
             subprocess.run(["open", f"claude://code/continue?session={s['hostSessionId']}&source=dashboard"])
             return "Opened conversation in Claude Desktop"
@@ -465,6 +489,8 @@ def launch_in_terminal(cwd, cmd, title):
 
 
 def close_session(s):
+    if s.get("asleep"):
+        return "Asleep chats can't be closed; archive them in Claude Desktop"
     if not s["alive"]:
         (SESSIONS_DIR / f"{s['pid']}.json").unlink(missing_ok=True)
         return "Removed stale entry"

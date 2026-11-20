@@ -26,8 +26,14 @@
 
 ## Compact mode
 
-- Toolbar toggle `#compact` (saved as `csd:compact`) adds `body.compact`, which hides `.ask-block` (Started with / Latest ask) and the card's `<details>` (asks/tools/files). Pure CSS, no re-render.
+- Toolbar icon button `#compact` (saved as `csd:compact`; it was a labelled knob toggle until the Asleep toggle needed the room) adds `body.compact`, which hides `.ask-block` (Started with / Latest ask) and the card's `<details>` (asks/tools/files). Pure CSS, no re-render.
 - Adding it overflowed the 1280px toolbar, so the idle search box is 170px (widens to 280px on focus) and the bar gap is 12px.
+
+## Asleep chats
+
+- Desktop stops a chat's process when it goes idle, so it drops out of `~/.claude/sessions/`. Showing only running sessions made the dashboard look empty. `asleep_desktop()` adds every unarchived chat from `claude-code-sessions/*/*/local_*.json` (`cliSessionId` → transcript, `title`, `createdAt`, `lastActivityAt`, `isArchived`), skipping any already in the registry.
+- They have no pid, so they get a stable negative one (taken from the `local_…` id) to key the cards and `find()`. Status is `asleep` (own color `--sleep`); Open uses the Desktop deep link, which wakes the chat; there is no Close (the server refuses it too).
+- Toolbar knob toggle `#asleep` (saved as `csd:asleep`, on by default) hides them.
 
 ## Groups
 

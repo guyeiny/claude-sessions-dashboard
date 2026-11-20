@@ -12,7 +12,7 @@
     --border: #e6e3da; --border-strong: #d6d2c6; --text: #1d1c19; --muted: #6e6a61; --faint: #a19c90;
     --accent: #c2541c; --accent-hover: #a9461530; --accent-soft: #fbeee5; --on-accent: #fff;
     --ok: #1f8a4c; --ok-soft: #e4f3ea; --busy: #c27c0e; --busy-soft: #fcf1da;
-    --stale: #8a6d3b; --stale-soft: #f3ecdf; --dead: #7a7f88; --dead-soft: #eceef1;
+    --stale: #8a6d3b; --stale-soft: #f3ecdf; --dead: #7a7f88; --dead-soft: #eceef1; --sleep: #6b6fb3; --sleep-soft: #ecedf8;
     --info: #2856d6; --info-soft: #e7edfd; --danger: #c22b2b; --danger-soft: #fce9e9;
     --shadow-sm: 0 1px 2px rgb(30 25 10 / .05);
     --shadow-md: 0 1px 2px rgb(30 25 10 / .04), 0 6px 18px -6px rgb(30 25 10 / .14);
@@ -27,7 +27,7 @@
       --border: #2f2d29; --border-strong: #3d3a35; --text: #eceae3; --muted: #a09c92; --faint: #6f6b63;
       --accent: #f0864a; --accent-soft: #3a2519; --on-accent: #1b0f07;
       --ok: #50d68a; --ok-soft: #16301f; --busy: #f5b942; --busy-soft: #382c12;
-      --stale: #c9a56b; --stale-soft: #2f281c; --dead: #9aa0aa; --dead-soft: #26282c;
+      --stale: #c9a56b; --stale-soft: #2f281c; --dead: #9aa0aa; --dead-soft: #26282c; --sleep: #9da1e0; --sleep-soft: #24253a;
       --info: #8fb0ff; --info-soft: #1c2541; --danger: #ff7b7b; --danger-soft: #3a1b1b;
       --shadow-sm: 0 1px 2px rgb(0 0 0 / .3);
       --shadow-md: 0 1px 2px rgb(0 0 0 / .3), 0 8px 22px -8px rgb(0 0 0 / .55);
@@ -70,6 +70,7 @@
   .icon-btn { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; cursor: pointer;
     border: 1px solid var(--border); background: var(--surface); color: var(--muted); transition: color .15s, background .15s, transform .15s; }
   .icon-btn:hover { color: var(--text); background: var(--surface-2); }
+  .icon-btn[aria-pressed="true"] { color: var(--accent); background: var(--surface-2); }
   .icon-btn:active { transform: scale(.94); }
   .toggle { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px 0 8px; border-radius: 10px; cursor: pointer;
     border: 1px solid var(--border); background: var(--bg-2); color: var(--muted); font-size: 12.5px; font-family: inherit; }
@@ -112,6 +113,7 @@
   .card::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--st); opacity: .85; }
   .card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); border-color: var(--border-strong); }
   .card.st-busy { --st: var(--busy); --st-soft: var(--busy-soft); }
+  .card.st-asleep { --st: var(--sleep); --st-soft: var(--sleep-soft); }
   .card.st-stale { --st: var(--stale); --st-soft: var(--stale-soft); }
   .card.st-ended { --st: var(--dead); --st-soft: var(--dead-soft); }
   .card.st-ended .card-main { opacity: .72; }
@@ -247,7 +249,10 @@
     <button data-mode="age" title="Click again to reverse the order">Age <span id="ageDir"></span></button>
     <button data-mode="none">None</button>
   </div>
-  <button class="toggle" id="compact" aria-pressed="false" title="Hide asks, tools and files on cards"><span class="knob"></span>Compact</button>
+  <button class="toggle" id="asleep" aria-pressed="true" title="Show Claude Desktop chats that aren't running (not archived)"><span class="knob"></span>Asleep</button>
+  <button class="icon-btn" id="compact" aria-pressed="false" aria-label="Compact cards" title="Compact cards: hide asks, tools and files">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/><path d="m9 3 3 3 3-3M9 21l3-3 3 3"/></svg>
+  </button>
   <button class="icon-btn" id="toggleAll" title="Collapse all groups"></button>
   <button class="icon-btn" id="refresh" title="Refresh">
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
@@ -272,6 +277,7 @@ let mode = params.get("group") || store.get("mode", "project");  // ?group=proje
 let ageOldestFirst = store.get("ageOldestFirst", true);  // Age grouping order; clicking Age again flips it
 let collapsed = new Set(store.get("collapsed", []));
 let compact = store.get("compact", false);  // compact cards: no asks, no asks/tools/files row
+let showAsleep = store.get("asleep", true);  // show Desktop chats with no running process
 
 const ICON = {
   folder: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
@@ -311,9 +317,11 @@ const STATUS = {
   busy:  { label: "Working", color: "var(--busy)", order: 0 },
   idle:  { label: "Idle", color: "var(--ok)", order: 1 },
   stale: { label: "Stale", color: "var(--stale)", order: 2 },
-  ended: { label: "Ended", color: "var(--dead)", order: 3 },
+  asleep: { label: "Asleep", color: "var(--sleep)", order: 3 },
+  ended: { label: "Ended", color: "var(--dead)", order: 4 },
 };
 function statusOf(s) {
+  if (s.asleep) return "asleep";
   if (!s.alive) return "ended";
   if (s.status !== "idle") return "busy";
   return (Date.now() - (s.updatedAt || s.startedAt)) / 864e5 >= 3 ? "stale" : "idle";
@@ -371,14 +379,14 @@ function card(s, i) {
   const st = statusOf(s);
   const isNew = !seen.has(s.pid);
   const icon = s.kind === "bg" ? ICON.bg : s.entrypoint === "claude-desktop" ? ICON.desktop : ICON.terminal;
-  const open = !s.alive ? `${ICON.resume}Resume` : s.headless && !s.attachTab ? `Attach${ICON.arrow}` : s.entrypoint === "claude-desktop" ? `Open in Desktop${ICON.arrow}` : `Open${ICON.arrow}`;
+  const open = s.asleep ? `Open in Desktop${ICON.arrow}` : !s.alive ? `${ICON.resume}Resume` : s.headless && !s.attachTab ? `Attach${ICON.arrow}` : s.entrypoint === "claude-desktop" ? `Open in Desktop${ICON.arrow}` : `Open${ICON.arrow}`;
   const subtitle = s.title && s.title !== s.name ? `<div class="subtitle" dir="auto">${esc(s.title)}</div>` : "";
   return `<article class="card st-${st} ${isNew ? "enter" : ""} ${confirming.has(s.pid) ? "confirming" : ""}" data-pid="${s.pid}" style="--i:${i}">
     <div class="card-main">
       <div class="card-top">
         <div class="app">${icon}<span class="pulse"></span></div>
         <div class="titles"><div class="name">${esc(s.name)}</div>${subtitle}</div>
-        <button class="x" title="Close session" data-act="ask-close">${ICON.x}</button>
+        ${s.asleep ? "" : `<button class="x" title="Close session" data-act="ask-close">${ICON.x}</button>`}
       </div>
       ${chips(s, st)}
       ${context(s)}
@@ -420,14 +428,14 @@ function groupsFor(list) {
 
 function render() {
   const q = document.getElementById("q").value.trim().toLowerCase();
-  const list = sessions.filter(s => !q || [s.name, s.title, s.project, s.location?.label, s.firstPrompt, s.lastReply, s.branch,
+  const list = sessions.filter(s => showAsleep || !s.asleep).filter(s => !q || [s.name, s.title, s.project, s.location?.label, s.firstPrompt, s.lastReply, s.branch,
     ...(s.asks || []), ...(s.files || []), ...(s.tickets || []), ...(s.prs || [])]
     .some(v => (v || "").toLowerCase().includes(q)));
   // Keep what the viewer expanded across re-renders.
   const openDetails = new Set([...document.querySelectorAll(".card details[open]")].map(d => d.closest(".card").dataset.pid));
   const openReplies = new Set([...document.querySelectorAll(".card .rtext:not(.clamp)")].map(r => r.closest(".card").dataset.pid));
 
-  const counts = { busy: 0, idle: 0, stale: 0, ended: 0 };
+  const counts = { busy: 0, idle: 0, stale: 0, asleep: 0, ended: 0 };
   for (const s of sessions) counts[statusOf(s)]++;
   document.getElementById("stats").innerHTML = Object.entries(counts).filter(([k, n]) => n || k === "idle")
     .map(([k, n]) => `<span class="stat"><span style="width:7px;height:7px;border-radius:50%;background:${STATUS[k].color}"></span><b>${n}</b> ${STATUS[k].label.toLowerCase()}</span>`).join("");
@@ -541,6 +549,11 @@ function syncCompact() {
   document.getElementById("compact").setAttribute("aria-pressed", String(compact));
 }
 syncCompact();
+function syncAsleep() { document.getElementById("asleep").setAttribute("aria-pressed", String(showAsleep)); }
+syncAsleep();
+document.getElementById("asleep").addEventListener("click", () => {
+  showAsleep = !showAsleep; store.set("asleep", showAsleep); syncAsleep(); render();
+});
 document.getElementById("compact").addEventListener("click", () => {
   compact = !compact; store.set("compact", compact); syncCompact();
 });
