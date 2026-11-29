@@ -43,7 +43,7 @@
 ## Asleep chats
 
 - Desktop stops a chat's process when it goes idle, so it drops out of `~/.claude/sessions/`. Showing only running sessions made the dashboard look empty. `asleep_desktop()` adds every unarchived chat from `claude-code-sessions/*/*/local_*.json` (`cliSessionId` → transcript, `title`, `createdAt`, `lastActivityAt`, `isArchived`), skipping any already in the registry.
-- They have no pid, so they get a stable negative one (taken from the `local_…` id) to key the cards and `find()`. Status is `asleep` (own color `--sleep`); Open uses the Desktop deep link, which wakes the chat; there is no Close (the server refuses it too).
+- They have no pid, so they get a stable negative one (taken from the `local_…` id) to key the cards and `find()`. Status is `asleep` (own color `--sleep`); Open uses the Desktop deep link, which wakes the chat; there is no Close (the server refuses it too). The POST route accepts `-?\d+` pids for this; it used to check `isdigit()`, so every asleep Open returned "not found" (fixed 2026-11-29, `tests/test_server_actions.py`).
 - Toolbar knob toggle `#asleep` (saved as `csd:asleep`, on by default) hides them.
 
 ## Groups

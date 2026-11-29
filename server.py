@@ -571,7 +571,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Token") != TOKEN:
             return self.send(403, '{"error":"bad token"}')
         parts = self.path.strip("/").split("/")  # api/<action>/<pid>
-        if len(parts) != 3 or parts[0] != "api" or not parts[2].isdigit():
+        # Asleep Desktop chats carry a negative stand-in pid (see asleep_desktop), so allow a leading minus.
+        if len(parts) != 3 or parts[0] != "api" or not re.fullmatch(r"-?\d+", parts[2]):
             return self.send(404, '{"error":"not found"}')
         s = find(int(parts[2]))
         if not s:
