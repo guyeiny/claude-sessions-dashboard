@@ -40,6 +40,11 @@
 - Layout: the sidebar is a fixed 300px column that never stacks; `body` has `min-width: 960px` (Guy found the stacked version stretched the usage boxes full width). The sidebar sticks under the header via `--head-h`, set by a ResizeObserver because the header wraps to two rows near 960px.
 - Removed on purpose: Compact mode, the "Started with" block and the asks/tools/files `<details>` row (cards are slim enough without them); from the usage app, the pace chart, token table, Usage window, CSV export, widgets, digests, quiet hours and self-update.
 
+## Text size
+
+- Toolbar button `#large` ("aA", saved as `csd:large`, off by default) adds `body.large`: `zoom: 1.15` on `main` and on the sidebar's children (not the sticky `aside` itself, so its `top` stays right), and widens the sidebar column to 330px. Zoom because font sizes are px all over; switching them to rem would touch every rule. The header keeps its size.
+- Adding the button wrapped the 1280px toolbar, so the idle search box is now 140px and the bar's column gap 10px.
+
 ## Asleep chats
 
 - Desktop stops a chat's process when it goes idle, so it drops out of `~/.claude/sessions/`. Showing only running sessions made the dashboard look empty. `asleep_desktop()` adds every unarchived chat from `claude-code-sessions/*/*/local_*.json` (`cliSessionId` → transcript, `title`, `createdAt`, `lastActivityAt`, `isArchived`), skipping any already in the registry.

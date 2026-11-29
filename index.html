@@ -44,7 +44,7 @@
   header { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--bg) 82%, transparent);
     backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px);
     border-bottom: 1px solid var(--border); }
-  .bar { max-width: 1280px; margin: 0 auto; padding: 14px 20px; display: flex; gap: 14px 12px; align-items: center; flex-wrap: wrap; }
+  .bar { max-width: 1280px; margin: 0 auto; padding: 14px 20px; display: flex; gap: 14px 10px; align-items: center; flex-wrap: wrap; }
   .brand { display: flex; align-items: center; gap: 10px; }
   .logo { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; color: var(--on-accent);
     background: linear-gradient(140deg, var(--accent), color-mix(in srgb, var(--accent) 70%, #7a1e00)); box-shadow: var(--shadow-sm); }
@@ -57,7 +57,7 @@
   .search { position: relative; display: flex; align-items: center; }
   .search svg { position: absolute; left: 10px; color: var(--faint); pointer-events: none; }
   .search input { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
-    padding: 7px 10px 7px 32px; width: 170px; font: inherit; font-size: 13px; outline: none;
+    padding: 7px 10px 7px 32px; width: 140px; font: inherit; font-size: 13px; outline: none;
     transition: border-color .2s, box-shadow .2s, width .3s var(--ease); }
   .search input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); width: 280px; }
   .seg { display: inline-flex; background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; padding: 2px; position: relative; }
@@ -71,6 +71,12 @@
     border: 1px solid var(--border); background: var(--surface); color: var(--muted); transition: color .15s, background .15s, transform .15s; }
   .icon-btn:hover { color: var(--text); background: var(--surface-2); }
   .icon-btn[aria-pressed="true"] { color: var(--accent); background: var(--surface-2); }
+  .icon-btn .aa { font-weight: 650; letter-spacing: -.02em; line-height: 1; }
+  .icon-btn .aa small { font-size: 10px; }
+  .icon-btn .aa span { font-size: 15px; }
+  /* Large text: zoom the sidebar contents and the cards (sizes are px throughout; zoom scales them all at once). */
+  body.large .layout { grid-template-columns: 330px minmax(0, 1fr); }
+  body.large aside > *, body.large main { zoom: 1.15; }
   .icon-btn:active { transform: scale(.94); }
   .toggle { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px 0 8px; border-radius: 10px; cursor: pointer;
     border: 1px solid var(--border); background: var(--bg-2); color: var(--muted); font-size: 12.5px; font-family: inherit; }
@@ -270,6 +276,7 @@
     <button data-mode="none">None</button>
   </div>
   <button class="toggle" id="asleep" aria-pressed="true" title="Show Claude Desktop chats that aren't running (not archived)"><span class="knob"></span>Asleep</button>
+  <button class="icon-btn" id="large" aria-pressed="false" aria-label="Larger text" title="Larger text"><span class="aa"><small>A</small><span>A</span></span></button>
   <button class="icon-btn" id="toggleAll" title="Collapse all groups"></button>
   <button class="icon-btn" id="refresh" title="Refresh">
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
@@ -295,6 +302,7 @@ let ageOldestFirst = store.get("ageOldestFirst", true);  // Age grouping order; 
 let collapsed = new Set(store.get("collapsed", []));
 let usageData = null;  // last /api/usage answer
 let showAsleep = store.get("asleep", true);  // show Desktop chats with no running process
+let large = store.get("large", false);  // larger text in the sidebar and cards
 
 const ICON = {
   folder: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
@@ -603,6 +611,12 @@ document.addEventListener("keydown", e => {
 });
 function syncAsleep() { document.getElementById("asleep").setAttribute("aria-pressed", String(showAsleep)); }
 syncAsleep();
+function syncLarge() {
+  document.body.classList.toggle("large", large);
+  document.getElementById("large").setAttribute("aria-pressed", String(large));
+}
+syncLarge();
+document.getElementById("large").addEventListener("click", () => { large = !large; store.set("large", large); syncLarge(); });
 document.getElementById("asleep").addEventListener("click", () => {
   showAsleep = !showAsleep; store.set("asleep", showAsleep); syncAsleep(); render();
 });
