@@ -3,7 +3,12 @@
 Stdlib only. Costs are API-equivalent estimates from PRICES, not the subscription bill.
 """
 import json
+import re
+import subprocess
+import threading
 import time
+import urllib.error
+import urllib.request
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -113,3 +118,146 @@ class CostIndex:
             "byModel": [{"name": n, "share": round(c / total30 * 100)}
                         for n, c in sorted(by_model.items(), key=lambda x: -x[1]) if c > 0],
         }
+
+
+# ---- Limits (Anthropic's usage endpoint, with the Claude Code CLI login) ----
+
+API = "https://api.anthropic.com/api/oauth/"
+NO_LOGIN = "No Claude Code CLI login found — run `claude` in Terminal and sign in"
+EXPIRED = "Claude Code CLI login expired — run `claude` in Terminal to renew it"
+THRESHOLDS = (50, 75, 90)
+GAP_WORKING, GAP_IDLE, BACKOFF, PROFILE_EVERY = 300, 900, 600, DAY
+
+
+class LoginError(Exception):
+    pass
+
+
+def read_token(run=subprocess.run):
+    # `security` is already trusted by Claude Code's Keychain item, so this never shows a prompt.
+    try:
+        r = run(["/usr/bin/security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
+                capture_output=True, text=True, timeout=10)
+        if r.returncode == 0:
+            return json.loads(r.stdout)["claudeAiOauth"]["accessToken"]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        pass
+    raise LoginError(NO_LOGIN)
+
+
+def decode_limits(obj):
+    def window(wid, name, pct, resets, length):
+        return {"id": wid, "name": name, "pct": float(pct), "resetsAt": _iso_ts(resets), "lengthS": length}
+
+    out, scoped = [], {}
+    for key, name in (("five_hour", "5-hour"), ("seven_day", "Weekly")):
+        d = obj.get(key)
+        if isinstance(d, dict) and d.get("utilization") is not None:
+            out.append(window(key, name, d["utilization"], d.get("resets_at"), 18000 if key == "five_hour" else 7 * DAY))
+    for item in obj.get("limits") or []:
+        model = ((item.get("scope") or {}).get("model") or {}).get("display_name")
+        if item.get("kind") == "weekly_scoped" and model and item.get("percent") is not None:
+            scoped.setdefault(model.lower(), window(model.lower(), "Weekly " + model, item["percent"], item.get("resets_at"), 7 * DAY))
+    for key, d in obj.items():  # older per-model shape: seven_day_<name>
+        name = key[len("seven_day_"):] if key.startswith("seven_day_") else None
+        if name and isinstance(d, dict) and d.get("utilization") is not None and name not in scoped:
+            scoped[name] = window(name, "Weekly " + name.capitalize(), d["utilization"], d.get("resets_at"), 7 * DAY)
+    return out + list(scoped.values())
+
+
+def plan_name(profile):
+    org = (profile or {}).get("organization") or {}
+    t = org.get("organization_type") or ""
+    if t == "claude_max":
+        m = re.search(r"(\d+x)$", org.get("rate_limit_tier") or "")
+        return "Max " + m.group(1) if m else "Max"
+    return {"claude_pro": "Pro", "claude_team": "Team", "claude_enterprise": "Enterprise"}.get(t, "")
+
+
+def verdict(pct, resets_at, length_s, now):
+    elapsed = 0.0 if resets_at is None else min(100.0, max(0.0, (1 - (resets_at - now) / length_s) * 100))
+    pace = pct - elapsed
+    if resets_at is None:
+        label = "On track"
+    elif pct / max(elapsed, 5) * 100 > 110:  # the 10% margin leaves room for "Ahead of pace"
+        label = "Will run out"
+    else:
+        label = "Ahead of pace" if pace > 0 else "On track"
+    return {"elapsed": elapsed, "pace": pace, "label": label}
+
+
+def should_fetch(now, last, working, blocked_until):
+    if blocked_until and now < blocked_until:
+        return False
+    return last is None or now - last >= (GAP_WORKING if working else GAP_IDLE)
+
+
+def alerts(windows, now):
+    out = []
+    for w in windows:
+        reset = int(w["resetsAt"] or 0)
+        crossed = [t for t in THRESHOLDS if w["pct"] >= t]
+        if crossed:
+            out.append({"id": f"{w['id']}:{reset}:{crossed[-1]}", "title": f"{w['name']} limit at {w['pct']:.0f}%",
+                        "body": f"You've crossed {crossed[-1]}% of your {w['name'].lower()} limit."})
+        if verdict(w["pct"], w["resetsAt"], w["lengthS"], now)["label"] == "Will run out":
+            out.append({"id": f"{w['id']}:{reset}:pace", "title": f"{w['name']} limit: will run out",
+                        "body": f"At this pace you'll hit the {w['name'].lower()} limit before it resets."})
+    return out
+
+
+class Limits:
+    """Last usage answer, cached on disk so restarts don't refetch; fetched on the should_fetch schedule."""
+
+    def __init__(self, cache, read=read_token):
+        self.cache, self.read, self.lock, self.error = Path(cache), read, threading.Lock(), None
+        try:
+            self.state = json.loads(self.cache.read_text())
+        except (OSError, ValueError):
+            self.state = {}
+
+    def _get(self, endpoint, token):
+        req = urllib.request.Request(API + endpoint, headers={
+            "Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20", "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read())
+
+    def _refresh(self, now):
+        s = self.state
+        try:
+            token = self.read()
+            s["usage"], s["fetchedAt"], s["blockedUntil"], self.error = self._get("usage", token), now, None, None
+            if not s.get("profileAt") or now - s["profileAt"] >= PROFILE_EVERY:
+                s["profile"], s["profileAt"] = self._get("profile", token), now
+        except LoginError as e:
+            self.error = str(e)
+            s["blockedUntil"] = now + GAP_WORKING  # don't run `security` on every page poll
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                try:
+                    after = float(e.headers.get("Retry-After") or BACKOFF)
+                except ValueError:
+                    after = BACKOFF
+                s["blockedUntil"] = now + after
+                self.error = f"Rate limited by Anthropic — retrying in {max(1, round(after / 60))} min"
+            else:
+                self.error = EXPIRED if e.code == 401 else f"Usage API error (HTTP {e.code})"
+                s["blockedUntil"] = now + GAP_WORKING
+        except (OSError, ValueError):
+            self.error = "Couldn't refresh"
+            s["blockedUntil"] = now + 60
+        try:
+            self.cache.write_text(json.dumps(s))
+        except OSError:
+            pass
+
+    def get(self, now, working):
+        with self.lock:
+            s = self.state
+            if should_fetch(now, s.get("fetchedAt"), working, s.get("blockedUntil")):
+                self._refresh(now)
+            windows = decode_limits(s.get("usage") or {})
+            for w in windows:
+                w.update(verdict(w["pct"], w["resetsAt"], w["lengthS"], now))
+            return {"windows": windows, "plan": plan_name(s.get("profile")), "updatedAt": s.get("fetchedAt"),
+                    "error": self.error, "alerts": alerts(windows, now)}
