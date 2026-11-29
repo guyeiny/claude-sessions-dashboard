@@ -17,6 +17,8 @@ from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import usage
+
 HOME = Path.home()
 SESSIONS_DIR = HOME / ".claude" / "sessions"
 PROJECTS_DIR = HOME / ".claude" / "projects"
@@ -29,6 +31,8 @@ ATTACH_TABS = HERE / "attach-tabs.json"  # jobId -> Orca tab opened by Attach
 ORCA_HOOKS = HOME / "Library" / "Application Support" / "orca" / "agent-hooks" / "last-status.json"
 DESKTOP_DIR = HOME / "Library" / "Application Support" / "Claude"  # Claude Desktop's own state (read-only)
 SCRATCH = "/Library/Application Support/Claude/scratch-workspaces/"  # Desktop "No folder" sessions
+COSTS = usage.CostIndex(PROJECTS_DIR)  # API-equivalent cost per transcript, rescanned incrementally
+LIMITS = usage.Limits(HERE / "usage-cache.json")  # Anthropic usage endpoint, fetched at most every 5/15 min
 
 
 def ps_info(pid):
@@ -279,12 +283,15 @@ def load_sessions():
         except (OSError, ValueError):
             continue
     raw += asleep_desktop({r.get("hostSessionId") for r in raw})
+    COSTS.scan()
     for s in raw:
         pid = s.get("pid")
         info = None if s.get("asleep") else ps_info(pid)
         alive = bool(info and "claude" in info[1].lower())
         tty = info[0] if alive and info[0] not in ("??", "") else None
-        summ = summarize(transcript_path(s.get("cwd", ""), s.get("sessionId", "")), s.get("cwd", ""))
+        tpath = transcript_path(s.get("cwd", ""), s.get("sessionId", ""))
+        summ = summarize(tpath, s.get("cwd", ""))
+        spent = COSTS.file_total(tpath)
         sessions.append({
             "pid": pid,
             "sessionId": s.get("sessionId"),
@@ -316,6 +323,8 @@ def load_sessions():
             "turns": summ["turns"],
             "toolCalls": summ["toolCalls"],
             "topTools": summ["topTools"],
+            "cost": spent["cost"],
+            "tokens": spent["tokens"],
         })
     for s in sessions:
         # A bg job nobody has parked in a terminal lives only inside the Claude daemon.
@@ -326,6 +335,37 @@ def load_sessions():
         for s in sessions:
             s["attachTab"] = s["headless"] and tabs.get(s["jobId"]) in live
     return sessions
+
+
+def demo_usage(now):
+    d = json.loads((HERE / "demo" / "usage.json").read_text())
+    windows = []
+    for w in d["windows"]:
+        w = {**w, "resetsAt": now + w.pop("resetsInS")}
+        windows.append({**w, **usage.verdict(w["pct"], w["resetsAt"], w["lengthS"], now)})
+    days = [{"date": time.strftime("%Y-%m-%d", time.localtime(now - (6 - i) * 86400)), "cost": c}
+            for i, c in enumerate(d["days"])]
+    return {"windows": windows, "plan": d["plan"], "updatedAt": now, "error": None, "alerts": [],
+            "spend": {"today": d["days"][-1], "week": sum(d["days"]), "days": days,
+                      "byProject": d["byProject"], "byModel": d["byModel"]}}
+
+
+def anyone_working():
+    for f in SESSIONS_DIR.glob("*.json"):
+        try:
+            if json.loads(f.read_text()).get("status") == "busy":
+                return True
+        except (OSError, ValueError, AttributeError):
+            continue
+    return False
+
+
+def load_usage():
+    now = time.time()
+    if DEMO:
+        return demo_usage(now)
+    COSTS.scan()
+    return {**LIMITS.get(now, anyone_working()), "spend": COSTS.summary(now, lambda cwd: project_of(cwd, None))}
 
 
 def find(pid):
@@ -522,6 +562,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, html, "text/html; charset=utf-8")
         elif path == "/api/sessions":
             self.send(200, json.dumps(load_sessions()))
+        elif path == "/api/usage":
+            self.send(200, json.dumps(load_usage()))
         else:
             self.send(404, '{"error":"not found"}')
 
