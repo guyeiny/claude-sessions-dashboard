@@ -71,8 +71,18 @@ class CostIndex:
     def __init__(self, root):
         self.root = Path(root)
         self.files = {}  # path -> (size, mtime, records)
+        # The server is threaded: one scan at a time, and readers wait for it instead of racing it.
+        self.lock = threading.Lock()
+
+    def _snapshot(self):
+        with self.lock:
+            return dict(self.files)
 
     def scan(self):
+        with self.lock:
+            self._scan()
+
+    def _scan(self):
         seen = set()
         for f in self.root.rglob("*.jsonl"):  # includes <session>/subagents/*.jsonl
             try:
@@ -88,7 +98,7 @@ class CostIndex:
             del self.files[f]
 
     def file_total(self, path):
-        entry = self.files.get(Path(path)) if path else None
+        entry = self._snapshot().get(Path(path)) if path else None
         recs = entry[2].values() if entry else ()
         return {"cost": sum(cost(m, t) for _, m, t, _ in recs),
                 "tokens": sum(sum(t.values()) for _, _, t, _ in recs)}
@@ -98,7 +108,7 @@ class CostIndex:
         days = [datetime.fromtimestamp(now - i * DAY).date() for i in range(6, -1, -1)]
         by_day, by_project, by_model = defaultdict(float), defaultdict(float), defaultdict(float)
         seen = set()  # a resumed session repeats lines in a new transcript
-        for _, _, recs in self.files.values():
+        for _, _, recs in self._snapshot().values():
             for rid, (ts, model, t, cwd) in recs.items():
                 if rid in seen or now - ts > 30 * DAY:
                     continue
@@ -195,12 +205,13 @@ def should_fetch(now, last, working, blocked_until):
 def alerts(windows, now):
     out = []
     for w in windows:
-        reset = int(w["resetsAt"] or 0)
+        reset = round((w["resetsAt"] or 0) / 600) * 600  # resets_at jitters by fractions of a second between fetches
         crossed = [t for t in THRESHOLDS if w["pct"] >= t]
         if crossed:
             out.append({"id": f"{w['id']}:{reset}:{crossed[-1]}", "title": f"{w['name']} limit at {w['pct']:.0f}%",
                         "body": f"You've crossed {crossed[-1]}% of your {w['name'].lower()} limit."})
-        if verdict(w["pct"], w["resetsAt"], w["lengthS"], now)["label"] == "Will run out":
+        # Below 20% an early burst projects "will run out" all the time; the label may say so, the alert waits.
+        if w["pct"] >= 20 and verdict(w["pct"], w["resetsAt"], w["lengthS"], now)["label"] == "Will run out":
             out.append({"id": f"{w['id']}:{reset}:pace", "title": f"{w['name']} limit: will run out",
                         "body": f"At this pace you'll hit the {w['name'].lower()} limit before it resets."})
     return out
@@ -228,7 +239,11 @@ class Limits:
             token = self.read()
             s["usage"], s["fetchedAt"], s["blockedUntil"], self.error = self._get("usage", token), now, None, None
             if not s.get("profileAt") or now - s["profileAt"] >= PROFILE_EVERY:
-                s["profile"], s["profileAt"] = self._get("profile", token), now
+                s["profileAt"] = now  # the plan name is optional: a failed profile fetch waits a day, silently
+                try:
+                    s["profile"] = self._get("profile", token)
+                except Exception:
+                    pass
         except LoginError as e:
             self.error = str(e)
             s["blockedUntil"] = now + GAP_WORKING  # don't run `security` on every page poll
@@ -238,14 +253,15 @@ class Limits:
                     after = float(e.headers.get("Retry-After") or BACKOFF)
                 except ValueError:
                     after = BACKOFF
+                after = max(after, BACKOFF)  # a short Retry-After would let the 60 s polls hammer the endpoint
                 s["blockedUntil"] = now + after
                 self.error = f"Rate limited by Anthropic — retrying in {max(1, round(after / 60))} min"
             else:
                 self.error = EXPIRED if e.code == 401 else f"Usage API error (HTTP {e.code})"
                 s["blockedUntil"] = now + GAP_WORKING
-        except (OSError, ValueError):
+        except Exception:  # network, bad JSON, http.client errors: keep the cached values
             self.error = "Couldn't refresh"
-            s["blockedUntil"] = now + 60
+            s["blockedUntil"] = now + GAP_WORKING
         try:
             self.cache.write_text(json.dumps(s))
         except OSError:
@@ -256,8 +272,11 @@ class Limits:
             s = self.state
             if should_fetch(now, s.get("fetchedAt"), working, s.get("blockedUntil")):
                 self._refresh(now)
-            windows = decode_limits(s.get("usage") or {})
-            for w in windows:
-                w.update(verdict(w["pct"], w["resetsAt"], w["lengthS"], now))
+            try:
+                windows = decode_limits(s.get("usage") or {})
+                for w in windows:
+                    w.update(verdict(w["pct"], w["resetsAt"], w["lengthS"], now))
+            except (TypeError, ValueError, AttributeError, KeyError):  # an API shape we don't know
+                windows = []
             return {"windows": windows, "plan": plan_name(s.get("profile")), "updatedAt": s.get("fetchedAt"),
                     "error": self.error, "alerts": alerts(windows, now)}

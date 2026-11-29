@@ -67,7 +67,7 @@ class PaceTests(unittest.TestCase):
     def test_alerts_levels(self):
         w = {"id": "five_hour", "name": "5-hour", "pct": 77, "resetsAt": self.now + 600, "lengthS": 18000}
         a = usage.alerts([w], self.now)
-        self.assertEqual([x["id"] for x in a], [f"five_hour:{int(self.now + 600)}:75"])
+        self.assertEqual([x["id"] for x in a], [f"five_hour:{round((self.now + 600) / 600) * 600}:75"])
         self.assertIn("77%", a[0]["title"])
         self.assertEqual(usage.alerts([{**w, "pct": 30}], self.now), [])
 
@@ -115,7 +115,7 @@ class LimitsTests(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", side_effect=err) as op:
             lim = usage.Limits(self.cache, read=lambda: "t")
             got = lim.get(now, True)
-            self.assertEqual(json.loads(self.cache.read_text())["blockedUntil"], now + 120)
+            self.assertEqual(json.loads(self.cache.read_text())["blockedUntil"], now + 600)  # Retry-After below 600 s is floored
             self.assertIn("Rate limited", got["error"])
             lim.get(now + 60, True)
             self.assertEqual(op.call_count, 1)
