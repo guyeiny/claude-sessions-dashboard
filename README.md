@@ -79,3 +79,5 @@ Python 3 standard library only, macOS only.
 ```
 
 The app bundles the server, starts it when opened, and shows the dashboard in its own window. Drag it to `/Applications` to keep it. Rebuild after changing `server.py` or `index.html`.
+
+It lives in the menubar: closing the window (Cmd-W) hides it along with its Dock icon, and clicking the gauge icon in the menubar brings it back. Right-click the icon and choose **Set Shortcut…** to pick a global key combination that shows or hides the dashboard from any app.
