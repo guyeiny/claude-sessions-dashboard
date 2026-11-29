@@ -3,6 +3,7 @@
 import Cocoa
 import WebKit
 import Carbon
+import UserNotifications
 
 let appName = "Claude Sessions Dashboard"
 
@@ -63,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = appName
+        window.minSize = NSSize(width: 960, height: 600)  // matches the page's min-width; the sidebar never stacks
         window.delegate = self
         window.contentView = webView
         window.setFrameAutosaveName("main")
@@ -114,6 +116,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             DispatchQueue.main.async {
                 if (resp as? HTTPURLResponse)?.statusCode == 200 {
                     self.webView.load(URLRequest(url: self.url))
+                    self.pollUsage()
+                    Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in self.pollUsage() }
                 } else if tries > 0 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.waitForServer(tries: tries - 1) }
                 } else {
@@ -156,11 +160,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     @objc func reload(_ sender: Any?) { webView.reload() }
 
+    // MARK: Usage: menu bar percent and limit alerts
+    // The server decides when to ask Anthropic and which alerts are due; this only reads /api/usage.
+
+    func pollUsage() {
+        URLSession.shared.dataTask(with: url.appendingPathComponent("api/usage")) { data, _, _ in
+            let obj = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            DispatchQueue.main.async { self.showUsage(obj) }
+        }.resume()
+    }
+
+    func showUsage(_ obj: [String: Any]?) {
+        let pcts = ((obj?["windows"] as? [[String: Any]]) ?? []).prefix(2).compactMap { ($0["pct"] as? NSNumber)?.intValue }
+        let title = pcts.isEmpty || obj?["error"] is String ? "" : pcts.map { "\($0)%" }.joined(separator: " · ")
+        statusItem.button?.title = title.isEmpty ? "" : " " + title
+        for a in (obj?["alerts"] as? [[String: Any]]) ?? [] { notify(a) }
+    }
+
+    func notify(_ a: [String: Any]) {
+        guard let id = a["id"] as? String else { return }
+        let d = UserDefaults.standard
+        var sent = d.stringArray(forKey: "sentAlerts") ?? []
+        guard !sent.contains(id) else { return }
+        sent.append(id)
+        d.set(Array(sent.suffix(50)), forKey: "sentAlerts")
+        let c = UNMutableNotificationContent()
+        c.title = a["title"] as? String ?? "Claude usage"
+        c.body = a["body"] as? String ?? ""
+        c.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
+    }
+
     // MARK: Menubar icon, show/hide, global shortcut
 
     func setupStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = menuBarIcon()
+        statusItem.button?.imagePosition = .imageLeading
+        statusItem.button?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         statusItem.button?.toolTip = appName
         statusItem.button?.target = self
         statusItem.button?.action = #selector(statusClicked)
