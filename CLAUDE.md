@@ -27,10 +27,15 @@
 
 - Each card shows one location chip (`location` from `location_of()`): the working folder name; for a Desktop "No folder" (scratch) session, its sidebar section; if it has no section either, its Desktop environment (Local by default). Folder sessions don't show their section — Guy chose this fallback order.
 
-## Compact mode
+## Usage sidebar (merged from the Claude Usage app, 2026-11-29)
 
-- Toolbar icon button `#compact` (saved as `csd:compact`; it was a labelled knob toggle until the Asleep toggle needed the room) adds `body.compact`, which hides `.ask-block` (Started with / Latest ask) and the card's `<details>` (asks/tools/files). Pure CSS, no re-render.
-- Adding it overflowed the 1280px toolbar, so the idle search box is 170px (widens to 280px on focus) and the bar gap is 12px.
+- Guy wanted one overview of usage and sessions, built on this repo. israelio/claude-usage-widget was the reference; nothing is linked to it. Design: `docs/superpowers/specs/2026-11-29-usage-sidebar-design.md`.
+- `usage.py` (stdlib): `CostIndex` scans `~/.claude/projects/**/*.jsonl` (rglob, so subagent logs count), de-dups by `message.id:requestId`, re-reads only files whose size/mtime changed (first scan ~2.6 s for ~380 files, rescans ~4 ms). `Limits` calls `/api/oauth/usage` and `/api/oauth/profile` with the token from `security find-generic-password -s "Claude Code-credentials" -w` (never a direct Keychain read: that prompts).
+- Fetch gaps: 300 s while any registry session is `busy`, 900 s otherwise; 429 honours `Retry-After` (600 s default); login/HTTP errors back off 300 s, network errors 60 s. State is cached in `usage-cache.json` (git-ignored) so restarts don't refetch. Anthropic rate-limits this endpoint hard; don't shorten the gaps.
+- Pace verdict: elapsed % of the window; "Will run out" when pct / max(elapsed, 5) > 110 %, else "Ahead of pace" when pct > elapsed, else "On track". Without the 10 % margin "Ahead of pace" could never show.
+- `/api/usage` returns `windows`, `plan`, `updatedAt`, `error`, `alerts` and `spend` (`today`, `week`, `days`, `byProject`, `byModel`); the page polls it every 60 s. `byProject` names use `project_of()`, so they match the group names.
+- Layout: the sidebar is a fixed 300px column that never stacks; `body` has `min-width: 960px` (Guy found the stacked version stretched the usage boxes full width). The sidebar sticks under the header via `--head-h`, set by a ResizeObserver because the header wraps to two rows near 960px.
+- Removed on purpose: Compact mode, the "Started with" block and the asks/tools/files `<details>` row (cards are slim enough without them); from the usage app, the pace chart, token table, Usage window, CSV export, widgets, digests, quiet hours and self-update.
 
 ## Asleep chats
 
