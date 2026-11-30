@@ -23,3 +23,7 @@ How decisions were reached. Newest first within each section. `CLAUDE.md` holds 
 ## Cards
 
 - **2026-11-29 · Click a card to open.** Added by another session: a click anywhere on a card runs its primary button.
+
+## Mac app
+
+- **2026-11-30 · DMG with a drawn background.** Guy asked for a DMG with a background based on what the app does, not too busy. Picked hdiutil + Finder AppleScript (create-dmg not installed, no new dependency) and a background drawn in Swift like the icon: warm paper, the icon's gauge arc bending from the app to Applications as the arrow, one hint line. Light, not dark, because Guy's Mac is in light mode and Finder's label colour doesn't follow the background. First build: Finder kept its own window size and the bounds didn't count the title bar, so the hint was cut off; fixed by setting bounds again after a reopen and adding 28 pt. Verified by mounting the DMG and screenshotting the window. Not checked: dark mode, another Mac.
