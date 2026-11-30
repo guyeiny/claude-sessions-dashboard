@@ -1,6 +1,6 @@
 [
   {
-    "pid": 51234, "sessionId": "8f3c2a10-1d4e-4b7a-9a61-2f0c5b7e9d01", "name": "acme-web-3f", "title": "Checkout page layout shift",
+    "pid": 51234, "cost": 6.10, "tokens": 2100000, "sessionId": "8f3c2a10-1d4e-4b7a-9a61-2f0c5b7e9d01", "name": "acme-web-3f", "title": "Checkout page layout shift",
     "cwd": "~/code/acme-web", "project": "~/code/acme-web", "kind": "interactive", "entrypoint": "cli", "status": "busy",
     "startedAgoMin": 95, "activeAgoMin": 0, "alive": true, "tty": "ttys004", "headless": false, "attachTab": false,
     "branch": "fix/WEB-1482-checkout-cls", "tickets": ["WEB-1482"], "prs": ["https://github.com/acme/acme-web/pull/2317"],
@@ -15,7 +15,7 @@
     "turns": 7, "toolCalls": 48, "topTools": [["Bash", 21], ["Read", 14], ["Edit", 9], ["Grep", 4]]
   },
   {
-    "pid": 51877, "sessionId": "2b9e4c55-7a13-4f0e-8c2d-61a9e0f4b3c2", "name": "acme-web-a1", "title": "Upgrade to React 19",
+    "pid": 51877, "cost": 11.80, "tokens": 4000000, "sessionId": "2b9e4c55-7a13-4f0e-8c2d-61a9e0f4b3c2", "name": "acme-web-a1", "title": "Upgrade to React 19",
     "cwd": "~/code/acme-web", "project": "~/code/acme-web", "kind": "interactive", "entrypoint": "cli", "status": "idle",
     "startedAgoMin": 1500, "activeAgoMin": 42, "alive": true, "tty": "ttys007", "headless": false, "attachTab": false,
     "branch": "chore/react-19", "tickets": [], "prs": [],
@@ -29,7 +29,7 @@
     "turns": 5, "toolCalls": 31, "topTools": [["Bash", 15], ["Grep", 8], ["Edit", 6]]
   },
   {
-    "pid": 48120, "sessionId": "c41d7e92-0b5a-4e3f-a8d4-9e2f71c06a58", "name": "payments-api-7c", "title": "Idempotency keys for refunds",
+    "pid": 48120, "cost": 9.80, "tokens": 3300000, "sessionId": "c41d7e92-0b5a-4e3f-a8d4-9e2f71c06a58", "name": "payments-api-7c", "title": "Idempotency keys for refunds",
     "cwd": "~/code/payments-api", "project": "~/code/payments-api", "kind": "interactive", "entrypoint": "cli", "status": "idle",
     "startedAgoMin": 320, "activeAgoMin": 18, "alive": true, "tty": "ttys011", "headless": false, "attachTab": false,
     "branch": "feat/PAY-905-refund-idempotency", "tickets": ["PAY-905"], "prs": ["https://github.com/acme/payments-api/pull/688"],
@@ -44,7 +44,7 @@
     "turns": 9, "toolCalls": 63, "topTools": [["Bash", 27], ["Edit", 14], ["Read", 13], ["Write", 3]]
   },
   {
-    "pid": 47301, "sessionId": "e7a0f3b8-6c21-4d9e-b5f4-3a8c1e2d0f77", "name": "Nightly dependency audit", "title": "Nightly dependency audit",
+    "pid": 47301, "cost": 1.20, "tokens": 400000, "sessionId": "e7a0f3b8-6c21-4d9e-b5f4-3a8c1e2d0f77", "name": "Nightly dependency audit", "title": "Nightly dependency audit",
     "cwd": "~/code/payments-api", "project": "~/code/payments-api", "kind": "bg", "entrypoint": "cli", "status": "busy",
     "startedAgoMin": 30, "activeAgoMin": 1, "alive": true, "tty": "ttys019", "headless": true, "attachTab": false, "jobId": "a83f12c0",
     "branch": "main", "tickets": [], "prs": [],
@@ -55,7 +55,7 @@
     "turns": 1, "toolCalls": 12, "topTools": [["Bash", 10], ["Read", 2]]
   },
   {
-    "pid": 39022, "sessionId": "9d2b6f41-3e8a-4c17-a0b9-5f6e2c8d1a34", "name": "infra-terraform-2d", "title": "Staging cluster autoscaling",
+    "pid": 39022, "cost": 4.10, "tokens": 1400000, "sessionId": "9d2b6f41-3e8a-4c17-a0b9-5f6e2c8d1a34", "name": "infra-terraform-2d", "title": "Staging cluster autoscaling",
     "cwd": "~/code/infra", "project": "~/code/infra", "kind": "interactive", "entrypoint": "cli", "status": "idle",
     "startedAgoMin": 7300, "activeAgoMin": 5900, "alive": true, "tty": "ttys002", "headless": false, "attachTab": false,
     "branch": "ops/OPS-311-staging-hpa", "tickets": ["OPS-311"], "prs": [],
@@ -66,7 +66,7 @@
     "turns": 3, "toolCalls": 19, "topTools": [["Read", 9], ["Bash", 6], ["Edit", 2]]
   },
   {
-    "pid": 44516, "sessionId": "5c8e1a27-9f40-4b6d-8e3a-7d2f0c9b4e61", "name": "Q4 roadmap summary", "title": "Q4 roadmap summary",
+    "pid": 44516, "cost": 0.90, "tokens": 300000, "sessionId": "5c8e1a27-9f40-4b6d-8e3a-7d2f0c9b4e61", "name": "Q4 roadmap summary", "title": "Q4 roadmap summary",
     "cwd": "~/Library/Application Support/Claude/scratch", "project": "Claude Desktop · scratch", "kind": "interactive", "entrypoint": "claude-desktop",
     "status": "idle", "startedAgoMin": 2900, "activeAgoMin": 260, "alive": true, "tty": null, "headless": false, "attachTab": false,
     "hostSessionId": "local_5c8e1a27-9f40-4b6d-8e3a-7d2f0c9b4e61", "location": {"kind": "section", "label": "Research", "title": "Claude Desktop sidebar section"}, "branch": "HEAD", "tickets": [], "prs": [],
@@ -76,7 +76,7 @@
     "files": [], "turns": 2, "toolCalls": 1, "topTools": [["Read", 1]]
   },
   {
-    "pid": 44590, "sessionId": "0f6a3d58-2c71-4e9b-b4d2-8a1e5f7c3b90", "name": "Interview question bank", "title": "Interview question bank",
+    "pid": 44590, "cost": 0.40, "tokens": 120000, "sessionId": "0f6a3d58-2c71-4e9b-b4d2-8a1e5f7c3b90", "name": "Interview question bank", "title": "Interview question bank",
     "cwd": "~/Library/Application Support/Claude/scratch", "project": "Claude Desktop · scratch", "kind": "interactive", "entrypoint": "claude-desktop",
     "status": "idle", "startedAgoMin": 4400, "activeAgoMin": 4300, "alive": true, "tty": null, "headless": false, "attachTab": false,
     "hostSessionId": "local_0f6a3d58-2c71-4e9b-b4d2-8a1e5f7c3b90", "location": {"kind": "env", "label": "Local", "title": "Claude Desktop environment (no folder or section)"}, "branch": "HEAD", "tickets": [], "prs": [],
@@ -86,7 +86,7 @@
     "files": [], "turns": 2, "toolCalls": 0, "topTools": []
   },
   {
-    "pid": 36011, "sessionId": "a2e9c4f7-8b13-4d50-9c6e-1f3a7b2d8e05", "name": "acme-web-9e", "title": "Flaky e2e login test",
+    "pid": 36011, "cost": 2.40, "tokens": 800000, "sessionId": "a2e9c4f7-8b13-4d50-9c6e-1f3a7b2d8e05", "name": "acme-web-9e", "title": "Flaky e2e login test",
     "cwd": "~/code/acme-web", "project": "~/code/acme-web", "kind": "interactive", "entrypoint": "cli", "status": "idle",
     "startedAgoMin": 2800, "activeAgoMin": 1700, "alive": false, "tty": null, "headless": false, "attachTab": false,
     "branch": "main", "tickets": ["WEB-1460"], "prs": [],

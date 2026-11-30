@@ -1,8 +1,32 @@
 // Claude Sessions Dashboard.app — runs the bundled server.py and shows it in a WKWebView.
+// Lives in the menubar: closing the window hides it and its Dock icon; the icon or a global shortcut brings it back.
 import Cocoa
 import WebKit
+import Carbon
+import UserNotifications
 
 let appName = "Claude Sessions Dashboard"
+
+// Menubar icon: a one-colour half gauge (three bands, needle, hub) echoing the app icon. Template, so macOS tints it.
+func menuBarIcon() -> NSImage {
+    let img = NSImage(size: NSSize(width: 20, height: 16), flipped: false) { _ in
+        let c = NSPoint(x: 10, y: 4.5)
+        NSColor.black.set()
+        for (from, to) in [(180, 124), (117, 63), (56, 0)] as [(CGFloat, CGFloat)] {
+            let arc = NSBezierPath(); arc.lineWidth = 2.2
+            arc.appendArc(withCenter: c, radius: 7.6, startAngle: from, endAngle: to, clockwise: true)
+            arc.stroke()
+        }
+        let a = 128 * CGFloat.pi / 180
+        let needle = NSBezierPath(); needle.lineWidth = 1.7; needle.lineCapStyle = .round
+        needle.move(to: c); needle.line(to: NSPoint(x: c.x + 5.6 * cos(a), y: c.y + 5.6 * sin(a)))
+        needle.stroke()
+        NSBezierPath(ovalIn: NSRect(x: c.x - 2, y: c.y - 2, width: 4, height: 4)).fill()
+        return true
+    }
+    img.isTemplate = true
+    return img
+}
 
 // Pick a free localhost port so we never clash with a manually started server on 8765.
 func freePort() -> Int {
@@ -22,14 +46,17 @@ func freePort() -> Int {
     return Int(UInt16(bigEndian: addr.sin_port))
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
     var window: NSWindow!
     var webView: WKWebView!
     var server: Process?
     var url: URL!
+    var statusItem: NSStatusItem!
+    var hotKey: EventHotKeyRef?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMenu()
+        setupStatusItem()
         webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -37,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = appName
+        window.minSize = NSSize(width: 960, height: 600)  // matches the page's min-width; the sidebar never stacks
+        window.delegate = self
         window.contentView = webView
         window.setFrameAutosaveName("main")
         window.center()
@@ -87,6 +116,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             DispatchQueue.main.async {
                 if (resp as? HTTPURLResponse)?.statusCode == 200 {
                     self.webView.load(URLRequest(url: self.url))
+                    self.pollUsage()
+                    Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in self.pollUsage() }
                 } else if tries > 0 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.waitForServer(tries: tries - 1) }
                 } else {
@@ -129,7 +160,144 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     @objc func reload(_ sender: Any?) { webView.reload() }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+    // MARK: Usage: menu bar percent and limit alerts
+    // The server decides when to ask Anthropic and which alerts are due; this only reads /api/usage.
+
+    func pollUsage() {
+        URLSession.shared.dataTask(with: url.appendingPathComponent("api/usage")) { data, _, _ in
+            let obj = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            DispatchQueue.main.async { self.showUsage(obj) }
+        }.resume()
+    }
+
+    func showUsage(_ obj: [String: Any]?) {
+        let pcts = ((obj?["windows"] as? [[String: Any]]) ?? []).prefix(2).compactMap { ($0["pct"] as? NSNumber)?.intValue }
+        let title = pcts.isEmpty || obj?["error"] is String ? "" : pcts.map { "\($0)%" }.joined(separator: " · ")
+        statusItem.button?.title = title.isEmpty ? "" : " " + title
+        for a in (obj?["alerts"] as? [[String: Any]]) ?? [] { notify(a) }
+    }
+
+    func notify(_ a: [String: Any]) {
+        guard let id = a["id"] as? String else { return }
+        let d = UserDefaults.standard
+        var sent = d.stringArray(forKey: "sentAlerts") ?? []
+        guard !sent.contains(id) else { return }
+        sent.append(id)
+        d.set(Array(sent.suffix(50)), forKey: "sentAlerts")
+        let c = UNMutableNotificationContent()
+        c.title = a["title"] as? String ?? "Claude usage"
+        c.body = a["body"] as? String ?? ""
+        c.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
+    }
+
+    // MARK: Menubar icon, show/hide, global shortcut
+
+    func setupStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.image = menuBarIcon()
+        statusItem.button?.imagePosition = .imageLeading
+        statusItem.button?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        statusItem.button?.toolTip = appName
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(statusClicked)
+        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            (NSApp.delegate as? AppDelegate)?.toggleDashboard(); return noErr
+        }, 1, &spec, nil, nil)
+        registerShortcut()
+    }
+
+    // Left click toggles the dashboard; right (or control) click opens the menu.
+    @objc func statusClicked() {
+        let e = NSApp.currentEvent
+        guard e?.type == .rightMouseUp || e?.modifierFlags.contains(.control) == true else { return toggleDashboard() }
+        let menu = NSMenu()
+        menu.addItem(withTitle: inFront ? "Hide Dashboard" : "Show Dashboard", action: #selector(toggleDashboard), keyEquivalent: "")
+        let set = menu.addItem(withTitle: "Set Shortcut…", action: #selector(setShortcut), keyEquivalent: "")
+        if let s = savedShortcut { set.keyEquivalent = s.char; set.keyEquivalentModifierMask = s.mods }  // just displays it
+        menu.addItem(withTitle: "Reload", action: #selector(reload(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    var inFront: Bool { NSApp.isActive && window.isVisible }
+
+    @objc func toggleDashboard() { inFront ? hideDashboard() : showDashboard() }
+
+    func showDashboard() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.unhide(nil)
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // Cmd-W, the close button and the shortcut all land here. The server keeps running.
+    func hideDashboard() {
+        window.orderOut(nil)
+        NSApp.hide(nil)  // hands focus back to the app you were in before
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { hideDashboard(); return false }
+
+    var savedShortcut: (code: UInt32, mods: NSEvent.ModifierFlags, char: String)? {
+        let d = UserDefaults.standard
+        guard let ch = d.string(forKey: "shortcutChar") else { return nil }
+        return (UInt32(d.integer(forKey: "shortcutKeyCode")), NSEvent.ModifierFlags(rawValue: UInt(d.integer(forKey: "shortcutMods"))), ch)
+    }
+
+    func clearShortcut() {
+        for k in ["shortcutKeyCode", "shortcutMods", "shortcutChar"] { UserDefaults.standard.removeObject(forKey: k) }
+    }
+
+    // Carbon hot keys work from any app without Accessibility permission.
+    @discardableResult func registerShortcut() -> Bool {
+        if let h = hotKey { UnregisterEventHotKey(h); hotKey = nil }
+        guard let s = savedShortcut else { return true }
+        var mods: UInt32 = 0
+        if s.mods.contains(.command) { mods |= UInt32(cmdKey) }
+        if s.mods.contains(.option) { mods |= UInt32(optionKey) }
+        if s.mods.contains(.control) { mods |= UInt32(controlKey) }
+        if s.mods.contains(.shift) { mods |= UInt32(shiftKey) }
+        return RegisterEventHotKey(s.code, mods, EventHotKeyID(signature: 0x43534454, id: 1),
+                                   GetApplicationEventTarget(), 0, &hotKey) == noErr
+    }
+
+    @objc func setShortcut() {
+        if let h = hotKey { UnregisterEventHotKey(h); hotKey = nil }  // so pressing the current one records it
+        let a = NSAlert()
+        a.messageText = "Press the new shortcut"
+        a.informativeText = "Use ⌘, ⌥ or ⌃ with a key. It shows or hides the dashboard from any app."
+        a.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        if savedShortcut != nil { a.addButton(withTitle: "Remove Shortcut") }
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
+            guard !mods.isDisjoint(with: [.command, .option, .control]),
+                  let ch = e.charactersIgnoringModifiers?.lowercased(), !ch.isEmpty else { return e }
+            let d = UserDefaults.standard
+            d.set(Int(e.keyCode), forKey: "shortcutKeyCode")
+            d.set(Int(mods.rawValue), forKey: "shortcutMods")
+            d.set(ch, forKey: "shortcutChar")
+            NSApp.stopModal(withCode: .OK)
+            return nil
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        let r = a.runModal()
+        if let m = monitor { NSEvent.removeMonitor(m) }
+        if r == .alertSecondButtonReturn { clearShortcut() }
+        if !registerShortcut() {
+            clearShortcut()
+            let e = NSAlert(); e.messageText = "Another app already uses that shortcut."; e.runModal()
+        }
+        if !window.isVisible { NSApp.hide(nil) }
+    }
 
     func applicationWillTerminate(_ note: Notification) {
         NSApp.isTerminating_ = true

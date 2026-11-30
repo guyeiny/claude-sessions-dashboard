@@ -23,10 +23,11 @@ Each session is a card that reminds you what it was about. The card shows the fi
 
 - **Cards grouped by project**, status (working / idle / stale / ended), app (CLI / Desktop / background), or age since last activity (0–12 h / 12–24 h / 1–3 days / 3+ days; oldest first, click Age again to reverse). Groups collapse and expand (Alt-click a group to collapse or expand them all), and your choice is remembered.
 - **Where it lives:** each card shows the session's working folder; Desktop "No folder" chats show their sidebar section, or their environment if they have none.
-- **Context at a glance:** first ask, latest ask, Claude's last reply, git branch, Jira tickets, PRs, plus earlier asks, edited files and tool usage behind an expandable row.
+- **Usage sidebar:** your Claude limits (5-hour, weekly and per-model weekly, each with a pace verdict and reset countdown), today's and the last 7 days' cost with a daily chart, cost by project and by model, and your plan.
+- **Cost on every card and project:** each session shows its cost and tokens; each project group shows its 7-day cost. Costs are API-equivalent estimates from a fixed price table, not your bill.
+- **Context at a glance:** latest ask, Claude's last reply, git branch, Jira tickets and PRs.
 - **One-click Open** that goes to the exact Orca tab or Claude Desktop chat, attaches to headless background jobs, or resumes ended sessions (see below).
 - **Close** with an in-card confirmation.
-- **Compact mode** toggle in the toolbar hides the asks and the asks/tools/files row, leaving the title, chips and Claude's last reply.
 - **Search** across asks, replies, files, branches, tickets and PRs. Press `/` to focus it.
 - **Live updates** every 10 seconds, with animations only for sessions that are new.
 
@@ -60,6 +61,8 @@ Python 3 standard library only, macOS only.
 ## How it works
 
 - **Sessions:** read from `~/.claude/sessions/*.json`, Claude Code's registry of live sessions.
+- **Usage limits:** `GET https://api.anthropic.com/api/oauth/usage` with your Claude Code CLI login, read through Apple's `security` tool (no Keychain prompt). Asked at most every 5 minutes while a session is working and every 15 when idle; the last answer is cached in `usage-cache.json`. Without a CLI login the sidebar says to run `claude` and sign in.
+- **Costs:** every `~/.claude/projects/**/*.jsonl` usage line, priced per model; only changed files are re-read.
 - **Summaries:** parsed from the session transcripts in `~/.claude/projects/<project>/<sessionId>.jsonl`. Nothing is sent to a model.
 - **Orca tabs:** matched to sessions through Orca's agent-hook registry (`~/Library/Application Support/orca/agent-hooks/last-status.json`) and `orca terminal list`.
 - **Security:** the server listens only on `127.0.0.1`. The page's POST actions need a random token issued at startup, so other websites can't trigger them.
@@ -68,6 +71,9 @@ Python 3 standard library only, macOS only.
 
 - `server.py`: HTTP server, session discovery, transcript summaries, open/close actions
 - `index.html`: the dashboard UI (no build step, no dependencies)
+- `usage.py`: limits from Anthropic's usage endpoint, cost from the logs, pace and alerts
+- `tests/`: `python3 -m unittest discover tests`
+- `demo/usage.json`: made-up usage for `--demo`
 - `demo/sessions.json`: made-up sessions for `--demo` and the screenshots
 - `docs/`: README screenshots
 - `attach-tabs.json`: local record of the Orca tabs Attach has opened (git-ignored)
@@ -79,3 +85,5 @@ Python 3 standard library only, macOS only.
 ```
 
 The app bundles the server, starts it when opened, and shows the dashboard in its own window. Drag it to `/Applications` to keep it. Rebuild after changing `server.py` or `index.html`.
+
+It lives in the menubar: closing the window (Cmd-W) hides it along with its Dock icon, and clicking the gauge icon in the menubar brings it back. Right-click the icon and choose **Set Shortcut…** to pick a global key combination that shows or hides the dashboard from any app.

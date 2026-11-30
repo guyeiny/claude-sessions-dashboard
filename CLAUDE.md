@@ -6,14 +6,19 @@
 - To check the UI, use the Chrome tools on `http://127.0.0.1:8765` in a new tab, then close the tab. Toggling grouping or collapsing groups changes the user's saved `csd:*` preferences in that browser, so put them back afterwards.
 - To restart the server, run `python3 server.py --no-open` as a background command after killing the old one; the previous background task then reports exit 143, which is expected.
 - When adding a field to a session, update `load_sessions()` (server) and the card rendering (`chips` / `context` / `card` in `index.html`) together, and add it to the search filter in `render()` if it's text worth searching.
+- Tests: `python3 -m unittest discover tests`. How decisions were reached lives in `history.md`.
 
 ## Mac app (`mac-app/`)
 
 - `./mac-app/build.sh` builds `build/Claude Sessions Dashboard.app` (git-ignored): a Swift/WKWebView wrapper, no Xcode project.
-- On launch it copies the bundled `server.py`, `index.html`, `demo/` to `~/Library/Application Support/Claude Sessions Dashboard/` and runs them with `/usr/bin/python3` on a free port, so it never clashes with a manual server on 8765 and never writes `attach-tabs.json` inside the signed bundle.
+- On launch it copies the bundled `server.py`, `usage.py`, `index.html`, `demo/` to `~/Library/Application Support/Claude Sessions Dashboard/` and runs them with `/usr/bin/python3` on a free port, so it never clashes with a manual server on 8765 and never writes state inside the signed bundle. A new server-side module must be added to `build.sh`'s `cp` line.
+- After changing `server.py`, `usage.py` or `index.html`, rerun `build.sh`: the app holds its own copy.
 - External links (Jira, PRs) open in the default browser. Quitting the app terminates the server.
-- Icon: `mac-app/icon.png`, drawn in code by `swift mac-app/make-icon.swift b mac-app/icon.png` from `mac-app/claude-logo.png` (option B: dark tile, green/amber/red half gauge, the original Claude icon as a corner badge). Options A (burst as gauge hub) and C (burst bleeding off the corner) were rejected; the first try (thin drawn burst inside a 270° tick ring) was too subtle. Keep everything inside the 824px tile: anything sticking out (the first B had the badge overhang) makes macOS wrap the icon in a grey frame. `build.sh` turns the PNG into `AppIcon.icns`.
-- After changing `server.py` or `index.html`, rerun `build.sh` — the app holds its own copy.
+- Icon: `mac-app/icon.png`, drawn by `swift mac-app/make-icon.swift b mac-app/icon.png` from `mac-app/claude-logo.png` (dark tile, green/amber/red half gauge, Claude icon as a corner badge). Keep everything inside the 824px tile, or macOS wraps the icon in a grey frame. Rejected: burst as gauge hub, burst off the corner, thin burst in a tick ring (too subtle). `build.sh` turns the PNG into `AppIcon.icns`.
+- Menubar app: the status item (`menuBarIcon()`, a template half gauge) is always there. Left click toggles the window; right/control click opens Show/Hide, Set Shortcut…, Reload, Quit. A normal window with a Dock icon, not a popover: closing it only hides it and switches the activation policy to `.accessory` (Dock icon goes too); showing switches back to `.regular`. The server keeps running while hidden. Cmd-H is the plain macOS hide.
+- Global shortcut: Set Shortcut… records the next key press with ⌘/⌥/⌃ (Esc cancels, "Remove Shortcut" clears it) into `UserDefaults` (`shortcutKeyCode`, `shortcutMods`, `shortcutChar`) and registers it with Carbon `RegisterEventHotKey` (no Accessibility permission needed). Hide if the dashboard is frontmost, otherwise show it.
+- Usage: `pollUsage()` reads the local `/api/usage` every 60 s once the server is up. The status item is `variableLength`: gauge plus `5% · 22%` (5-hour · weekly), empty on error so stale numbers never look current. Alerts come from the server's `alerts[]`; each id is posted once through `UNUserNotificationCenter` and the last 50 ids are kept in `UserDefaults` `sentAlerts`, so relaunches don't repeat them. `window.minSize` width is 960, matching the page's `min-width`.
+- Testing it: `osascript` via System Events can read or click the status item (`menu bar item 1 of menu bar 2` of process `ClaudeSessionsDashboard`; its `name` is the title) and press keys; `lsappinfo info -only ApplicationType` shows `Foreground` vs `UIElement`. Make sure the dashboard is frontmost before sending Cmd-W.
 
 ## Grouping
 
@@ -22,13 +27,39 @@
 
 ## Location chip
 
-- Each card shows one location chip (`location` from `location_of()`): the working folder name; for a Desktop "No folder" (scratch) session, its sidebar section; if it has no section either, its Desktop environment (Local by default). Folder sessions don't show their section — Guy chose this fallback order.
+- Each card shows one location chip (`location` from `location_of()`): the working folder name; for a Desktop "No folder" (scratch) session, its sidebar section; if it has no section either, its Desktop environment (Local by default). Folder sessions don't show their section, by choice.
 
-## Compact mode
+## Usage sidebar
 
-- Toolbar toggle `#compact` (saved as `csd:compact`) adds `body.compact`, which hides `.ask-block` (Started with / Latest ask) and the card's `<details>` (asks/tools/files). Pure CSS, no re-render.
-- Adding it overflowed the 1280px toolbar, so the idle search box is 170px (widens to 280px on focus) and the bar gap is 12px.
+- One overview of usage and sessions. israelio/claude-usage-widget was only the reference; nothing is linked to it. Design: `docs/superpowers/specs/2026-11-29-usage-sidebar-design.md`.
+- `usage.py` (stdlib): `CostIndex` scans `~/.claude/projects/**/*.jsonl` (rglob, so subagent logs count), de-dups by `message.id:requestId`, re-reads only files whose size/mtime changed (cold scan ~2.6 s, rescans ~4 ms). It has a lock because the threaded server ran scans in parallel and `summary()` crashed.
+- `Limits` calls `/api/oauth/usage` and `/api/oauth/profile` with the token from `security find-generic-password -s "Claude Code-credentials" -w`. Never a direct Keychain read: that prompts.
+- Fetch gaps: 300 s while any registry session is `busy`, 900 s otherwise; 429 waits `max(Retry-After, 600 s)` because a short Retry-After let the 60 s polls hammer the endpoint; login, HTTP, network and bad-JSON errors back off 300 s. A failed `/profile` is silent and retried after a day, so it can't hide fresh usage. State is cached in `usage-cache.json` (git-ignored) so restarts don't refetch. Anthropic rate-limits this endpoint hard; don't shorten the gaps.
+- Pace verdict: elapsed % of the window; "Will run out" when pct / max(elapsed, 5) > 110 %, else "Ahead of pace" when pct > elapsed, else "On track". The 10 % margin is what lets "Ahead of pace" show at all.
+- Alerts: 50/75/90 % thresholds, plus "will run out" only from pct >= 20 (early bursts always project over 100 %). Alert ids round `resets_at` to 10 min because it jitters between fetches.
+- `/api/usage` returns `windows`, `plan`, `updatedAt`, `error`, `alerts` and `spend`; the page polls it every 60 s. `byProject` names use `project_of()`, so they match the group names.
+- Spend period: clicking "7 days ▾" cycles 7 → 30 → 90 days (`csd:spendDays`). The period total, By project and the project group headers follow it; Today and the 7 day bars don't, and By model stays 30 days. `spend.periods` (`usage.PERIODS`) holds `cost`, `tokens` and `byProject` per period, by calendar days ending today, so `summary()` reads 90 days back. Today has its own row, so it isn't in the cycle.
+- Spend unit: the section heading is the switch, "Spend / Tokens", each word a button, the chosen one in the accent colour (`csd:spendUnit`). It flips Today, 7 days, the day bars, By project and the group headers; By model shows `tokenShare`. `spend` therefore carries `todayTokens`, `weekTokens` and `tokens` on each day and project. Tokens count all four kinds, cache reads included (as on the cards), so totals reach billions (`fmtTokens` has a `B` step). Cards show both. Rejected: a small `$ · Tokens` pair at the heading's edge, because it went unnoticed.
+- Layout: the sidebar is a fixed 300px column that never stacks, and `body` has `min-width: 960px`, because stacking stretched the usage boxes full width. It sticks under the header via `--head-h`, set by a ResizeObserver because the header wraps to two rows near 960px.
+- Removed on purpose: the "Started with" block and the asks/tools/files `<details>` row; from the usage app, the pace chart, token table, Usage window, CSV export, widgets, digests, quiet hours and self-update.
+- Known gaps: card cost leaves out subagent logs (cards don't sum to the sidebar); the countdown can go negative while offline; the menu bar picks windows by position, not id; README screenshots show the old layout.
+
+## Toolbar
+
+- Compact: icon `#compact` (`csd:compact`) adds `body.compact`, which hides each card's `.context` (Latest ask, Claude's last reply), leaving title, chips and footer. Pure CSS.
+- Text size: `#large` ("aA", `csd:large`, off by default) adds `body.large`: `zoom: 1.15` on `main` and on the sidebar's children (not the sticky `aside` itself, so its `top` stays right), sidebar column 330px. Zoom because font sizes are px everywhere. The header keeps its size.
+- Search: in `.search-slot` (`flex: 1`, `min-width: 140px`), centered in the free space between the stats and the Group label; grows to 232px (the whole placeholder) when there's room and 280px on focus. Its flex basis is 0, so it never makes the 1280px bar wrap; the bar's column gap is 10px for the same reason.
+
+## Asleep chats
+
+- Desktop stops a chat's process when it goes idle, so it drops out of `~/.claude/sessions/`; without these the dashboard looks empty. `asleep_desktop()` adds every unarchived chat from `claude-code-sessions/*/*/local_*.json` (`cliSessionId` → transcript, `title`, `createdAt`, `lastActivityAt`, `isArchived`), skipping any already in the registry.
+- They get a stable negative stand-in pid (from the `local_…` id) to key cards and `find()`; the POST route accepts `-?\d+` for it. Status `asleep` (`--sleep`); Open uses the Desktop deep link, which wakes the chat; no Close (the server refuses it too).
+- Toolbar knob `#asleep`, labelled "Sleepers", shows them. Off on every load, so it isn't saved (an old `csd:asleep` key is ignored); the card's status chip still says "Asleep".
 
 ## Groups
 
 - Alt-clicking a group header applies that group's new collapsed/expanded state to every group (any grouping mode).
+
+## Cards
+
+- Clicking anywhere on a card does what its primary button does (Open, Open in Desktop, Attach or Resume): the `#root` click handler falls back to the card's `data-act="open"` button. Not when the click hits a link, a button or the Close overlay, or ends a text selection; the reply block still expands on click.

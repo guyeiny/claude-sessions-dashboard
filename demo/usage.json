@@ -1,0 +1,16 @@
+{
+  "plan": "Max 5x",
+  "windows": [
+    {"id": "five_hour", "name": "5-hour", "pct": 42, "resetsInS": 9180, "lengthS": 18000},
+    {"id": "seven_day", "name": "Weekly", "pct": 61, "resetsInS": 260064, "lengthS": 604800},
+    {"id": "fable", "name": "Weekly Fable", "pct": 18, "resetsInS": 260064, "lengthS": 604800}
+  ],
+  "days": [21, 48, 9, 2, 35, 38, 32.71],
+  "byProject": [
+    {"name": "~/code/acme-web", "cost": 98.40},
+    {"name": "~/code/payments-api", "cost": 52.10},
+    {"name": "~/code/infra", "cost": 21.70},
+    {"name": "Claude Desktop · scratch", "cost": 13.51}
+  ],
+  "byModel": [{"name": "opus-5-5", "share": 59}, {"name": "sonnet-5-5", "share": 40}, {"name": "haiku-5-5", "share": 1}]
+}

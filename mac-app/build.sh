@@ -6,7 +6,7 @@ APP="build/Claude Sessions Dashboard.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/server"
 cp mac-app/Info.plist "$APP/Contents/"
-cp server.py index.html "$APP/Contents/Resources/server/"
+cp server.py usage.py index.html "$APP/Contents/Resources/server/"
 cp -R demo "$APP/Contents/Resources/server/"
 # App icon: mac-app/icon.png (drawn by make-icon.swift) -> AppIcon.icns
 ICONSET="$(mktemp -d)/AppIcon.iconset"; mkdir -p "$ICONSET"

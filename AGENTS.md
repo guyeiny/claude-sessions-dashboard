@@ -11,7 +11,10 @@ A local, macOS-only web dashboard for every Claude session running on this machi
 | File | Role |
 |---|---|
 | `server.py` | Session discovery (`load_sessions`), transcript parsing (`summarize`), Orca/Desktop/terminal integration (`orca_handle`, `open_session`, `launch_in_terminal`), `close_session`, HTTP handler |
+| `usage.py` | Usage sidebar data: `CostIndex` (log costs), `Limits` (Anthropic usage endpoint, cache, back-off), `verdict`, `alerts` |
+| `tests/` | `python3 -m unittest discover tests` |
 | `index.html` | UI. `server.py` serves it with `__TOKEN__` replaced by the per-run CSRF token |
+| `demo/usage.json` | Made-up usage for `--demo`; `resetsInS` becomes `resetsAt` at request time |
 | `demo/sessions.json` | Made-up sessions served by `--demo`. Times are `startedAgoMin`/`activeAgoMin`, converted to timestamps at request time |
 | `docs/*.png` | README screenshots, captured from demo mode (see below) |
 | `attach-tabs.json` | Runtime state: `{jobId: orcaTerminalHandle}` for tabs opened by Attach. Git-ignored, never commit it |

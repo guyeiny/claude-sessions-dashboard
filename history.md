@@ -1,0 +1,25 @@
+# History
+
+How decisions were reached. Newest first within each section. `CLAUDE.md` holds only the current rules.
+
+## Usage sidebar
+
+- **2026-11-29 · Merge usage with sessions.** Guy asked for one overview of usage and open sessions, built on this repo, after comparing it with israelio/claude-usage-widget. A clickable mockup offered A (usage strip above the cards) and B (usage sidebar); Guy picked B. Dropped from the usage app: pace chart, token table, Usage window, CSV export, widgets, digests, quiet hours, self-update; alerts kept as thresholds plus "will run out". Rejected approaches: linking the usage app's Swift `UsageCore` into the Mac app (two languages, Mac-only), reading the usage app's snapshot file (needs that app running). Picked: port the needed logic to stdlib Python (`usage.py`).
+- **2026-11-29 · Min width, no stacking.** In the mockup the sidebar stacked under 900px and the usage boxes went full width; Guy flagged it, so the sidebar never stacks and the page/window minimum is 960px.
+- **2026-11-29 · Built and verified.** Live fetch worked with `/usr/bin/python3` 3.9 and no Keychain prompt. The browser was checked at 1280 and 960, light and dark. The Mac app was checked via System Events: menu bar title, the 960 minimum, alerts with a temporary 1 % threshold (posted once, not again after relaunch). Not verified: that the banner shows on screen (depends on notification permission). README screenshots weren't retaken (the browser pane only gives low-res captures).
+- **2026-11-29 · Review fixes.** A fresh whole-branch review found a `CostIndex` race (reproduced with two threads), a short `Retry-After` causing a 60 s fetch loop, `http.client` errors escaping without back-off, a failed `/profile` hiding fresh usage and blanking the menu bar, "will run out" alerts on early bursts, and alert ids changing with `resets_at` jitter. All were fixed with tests that failed first. An odd API shape breaking `/api/usage` was moved up from minor and fixed too. Deferred minors are listed under Known gaps in `CLAUDE.md`.
+- **2026-11-29 · Spend period and unit.** Another session added the 7 → 30 → 90 day cycle and the Spend / Tokens switch. A small `$ · Tokens` pair at the heading's edge was tried first; Guy didn't notice the `$`, so the heading words became the switch.
+
+## Toolbar
+
+- **2026-11-29 · Compact came back.** Removed with the usage sidebar, then restored at Guy's request; it now hides Latest ask and Claude's last reply.
+- **2026-11-29 · Larger text.** Guy asked for a small/large text toggle. Done with CSS `zoom` (sizes are px everywhere). The new button wrapped the 1280px toolbar, so the search box shrank to 140px and the gap to 10px; another session later made the search slot flexible and centered it.
+
+## Asleep chats
+
+- **2026-11-29 · Open returned "not found".** Guy reported that asleep chats (e.g. "Morning: sessions with uncommitted changes") answered "not found" on click. Cause: the POST route checked `isdigit()`, which rejects their negative stand-in pids. Fixed to `-?\d+`; `tests/test_server_actions.py` reproduced it first. Verified by opening that chat through the running app.
+- **2026-11-29 · Keep them, off by default.** Guy wondered whether asleep chats are needed, then kept them. Another session renamed the toggle "Sleepers" and made it off on every load.
+
+## Cards
+
+- **2026-11-29 · Click a card to open.** Added by another session: a click anywhere on a card runs its primary button.

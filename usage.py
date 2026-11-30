@@ -1,0 +1,305 @@
+"""Claude usage for the dashboard sidebar: cost from the Claude Code logs, limits from Anthropic.
+
+Stdlib only. Costs are API-equivalent estimates from PRICES, not the subscription bill.
+"""
+import json
+import re
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
+
+# USD per million tokens: input, output, cache write, cache read. Matched by substring of the model name.
+PRICES = {
+    "opus": (15, 75, 18.75, 1.50),
+    "fable": (15, 75, 18.75, 1.50),
+    "sonnet": (3, 15, 3.75, 0.30),
+    "haiku": (1, 5, 1.25, 0.10),
+}
+DAY = 86400
+PERIODS = (7, 30, 90)  # spend periods the sidebar can switch between
+
+
+def cost(model, t):
+    m = model.lower()
+    p = next((v for k, v in PRICES.items() if k in m), None)
+    if not p:
+        return 0
+    return (t["input"] * p[0] + t["output"] * p[1] + t["cacheWrite"] * p[2] + t["cacheRead"] * p[3]) / 1_000_000
+
+
+def _iso_ts(s):
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError):
+        return None
+
+
+def _read_records(path):
+    """{dedup id: (ts, model, tokens, cwd)} for every assistant usage line in one transcript."""
+    out = {}
+    try:
+        fh = path.open(encoding="utf-8", errors="replace")
+    except OSError:
+        return out
+    with fh:
+        for raw in fh:
+            if '"usage"' not in raw:
+                continue
+            try:
+                obj = json.loads(raw)
+                msg = obj["message"]
+                u, model = msg["usage"], msg["model"]
+            except (ValueError, KeyError, TypeError):
+                continue  # partial line still being written, or not a usage line
+            ts = _iso_ts(obj.get("timestamp"))
+            if model == "<synthetic>" or ts is None:
+                continue
+            tokens = {"input": u.get("input_tokens") or 0, "output": u.get("output_tokens") or 0,
+                      "cacheWrite": u.get("cache_creation_input_tokens") or 0,
+                      "cacheRead": u.get("cache_read_input_tokens") or 0}
+            out[f"{msg.get('id')}:{obj.get('requestId', '')}"] = (ts, model, tokens, obj.get("cwd") or "")
+    return out
+
+
+class CostIndex:
+    """Per-transcript usage records, re-read only when a file's size or mtime changes."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.files = {}  # path -> (size, mtime, records)
+        # The server is threaded: one scan at a time, and readers wait for it instead of racing it.
+        self.lock = threading.Lock()
+
+    def _snapshot(self):
+        with self.lock:
+            return dict(self.files)
+
+    def scan(self):
+        with self.lock:
+            self._scan()
+
+    def _scan(self):
+        seen = set()
+        for f in self.root.rglob("*.jsonl"):  # includes <session>/subagents/*.jsonl
+            try:
+                st = f.stat()
+            except OSError:
+                continue
+            seen.add(f)
+            old = self.files.get(f)
+            if old and old[:2] == (st.st_size, st.st_mtime):
+                continue
+            self.files[f] = (st.st_size, st.st_mtime, _read_records(f))
+        for f in set(self.files) - seen:
+            del self.files[f]
+
+    def file_total(self, path):
+        entry = self._snapshot().get(Path(path)) if path else None
+        recs = entry[2].values() if entry else ()
+        return {"cost": sum(cost(m, t) for _, m, t, _ in recs),
+                "tokens": sum(sum(t.values()) for _, _, t, _ in recs)}
+
+    def summary(self, now, project_of):
+        today = datetime.fromtimestamp(now).date()
+        days = [datetime.fromtimestamp(now - i * DAY).date() for i in range(6, -1, -1)]
+        by_day, by_project, by_model = defaultdict(float), defaultdict(float), defaultdict(float)
+        tok_day, tok_project, tok_model = defaultdict(int), defaultdict(int), defaultdict(int)
+        # Selectable periods (calendar days ending today): {days: {project: [cost, tokens]}}
+        periods = {p: defaultdict(lambda: [0.0, 0]) for p in PERIODS}
+        seen = set()  # a resumed session repeats lines in a new transcript
+        for _, _, recs in self._snapshot().values():
+            for rid, (ts, model, t, cwd) in recs.items():
+                if rid in seen or now - ts > max(PERIODS) * DAY:
+                    continue
+                seen.add(rid)
+                c, n, m = cost(model, t), sum(t.values()), model.removeprefix("claude-")
+                d = datetime.fromtimestamp(ts).date()
+                age = (today - d).days
+                for p in PERIODS:
+                    if age < p:
+                        acc = periods[p][project_of(cwd)]
+                        acc[0] += c
+                        acc[1] += n
+                if now - ts > 30 * DAY:
+                    continue
+                by_model[m] += c
+                tok_model[m] += n
+                if d in days:
+                    p = project_of(cwd)
+                    by_day[d] += c
+                    tok_day[d] += n
+                    by_project[p] += c
+                    tok_project[p] += n
+        total30, tok30 = sum(by_model.values()) or 1, sum(tok_model.values()) or 1
+        return {
+            "today": by_day[today],
+            "todayTokens": tok_day[today],
+            "week": sum(by_day[d] for d in days),
+            "weekTokens": sum(tok_day[d] for d in days),
+            "days": [{"date": d.isoformat(), "cost": by_day[d], "tokens": tok_day[d]} for d in days],
+            "byProject": [{"name": n, "cost": c, "tokens": tok_project[n]}
+                          for n, c in sorted(by_project.items(), key=lambda x: -x[1])],
+            "periods": {str(p): {"cost": sum(v[0] for v in projs.values()), "tokens": sum(v[1] for v in projs.values()),
+                                 "byProject": [{"name": k, "cost": v[0], "tokens": v[1]}
+                                               for k, v in sorted(projs.items(), key=lambda x: -x[1][0])]}
+                        for p, projs in periods.items()},
+            "byModel": [{"name": n, "share": round(c / total30 * 100), "tokenShare": round(tok_model[n] / tok30 * 100)}
+                        for n, c in sorted(by_model.items(), key=lambda x: -x[1]) if c > 0],
+        }
+
+
+# ---- Limits (Anthropic's usage endpoint, with the Claude Code CLI login) ----
+
+API = "https://api.anthropic.com/api/oauth/"
+NO_LOGIN = "No Claude Code CLI login found — run `claude` in Terminal and sign in"
+EXPIRED = "Claude Code CLI login expired — run `claude` in Terminal to renew it"
+THRESHOLDS = (50, 75, 90)
+GAP_WORKING, GAP_IDLE, BACKOFF, PROFILE_EVERY = 300, 900, 600, DAY
+
+
+class LoginError(Exception):
+    pass
+
+
+def read_token(run=subprocess.run):
+    # `security` is already trusted by Claude Code's Keychain item, so this never shows a prompt.
+    try:
+        r = run(["/usr/bin/security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
+                capture_output=True, text=True, timeout=10)
+        if r.returncode == 0:
+            return json.loads(r.stdout)["claudeAiOauth"]["accessToken"]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        pass
+    raise LoginError(NO_LOGIN)
+
+
+def decode_limits(obj):
+    def window(wid, name, pct, resets, length):
+        return {"id": wid, "name": name, "pct": float(pct), "resetsAt": _iso_ts(resets), "lengthS": length}
+
+    out, scoped = [], {}
+    for key, name in (("five_hour", "5-hour"), ("seven_day", "Weekly")):
+        d = obj.get(key)
+        if isinstance(d, dict) and d.get("utilization") is not None:
+            out.append(window(key, name, d["utilization"], d.get("resets_at"), 18000 if key == "five_hour" else 7 * DAY))
+    for item in obj.get("limits") or []:
+        model = ((item.get("scope") or {}).get("model") or {}).get("display_name")
+        if item.get("kind") == "weekly_scoped" and model and item.get("percent") is not None:
+            scoped.setdefault(model.lower(), window(model.lower(), "Weekly " + model, item["percent"], item.get("resets_at"), 7 * DAY))
+    for key, d in obj.items():  # older per-model shape: seven_day_<name>
+        name = key[len("seven_day_"):] if key.startswith("seven_day_") else None
+        if name and isinstance(d, dict) and d.get("utilization") is not None and name not in scoped:
+            scoped[name] = window(name, "Weekly " + name.capitalize(), d["utilization"], d.get("resets_at"), 7 * DAY)
+    return out + list(scoped.values())
+
+
+def plan_name(profile):
+    org = (profile or {}).get("organization") or {}
+    t = org.get("organization_type") or ""
+    if t == "claude_max":
+        m = re.search(r"(\d+x)$", org.get("rate_limit_tier") or "")
+        return "Max " + m.group(1) if m else "Max"
+    return {"claude_pro": "Pro", "claude_team": "Team", "claude_enterprise": "Enterprise"}.get(t, "")
+
+
+def verdict(pct, resets_at, length_s, now):
+    elapsed = 0.0 if resets_at is None else min(100.0, max(0.0, (1 - (resets_at - now) / length_s) * 100))
+    pace = pct - elapsed
+    if resets_at is None:
+        label = "On track"
+    elif pct / max(elapsed, 5) * 100 > 110:  # the 10% margin leaves room for "Ahead of pace"
+        label = "Will run out"
+    else:
+        label = "Ahead of pace" if pace > 0 else "On track"
+    return {"elapsed": elapsed, "pace": pace, "label": label}
+
+
+def should_fetch(now, last, working, blocked_until):
+    if blocked_until and now < blocked_until:
+        return False
+    return last is None or now - last >= (GAP_WORKING if working else GAP_IDLE)
+
+
+def alerts(windows, now):
+    out = []
+    for w in windows:
+        reset = round((w["resetsAt"] or 0) / 600) * 600  # resets_at jitters by fractions of a second between fetches
+        crossed = [t for t in THRESHOLDS if w["pct"] >= t]
+        if crossed:
+            out.append({"id": f"{w['id']}:{reset}:{crossed[-1]}", "title": f"{w['name']} limit at {w['pct']:.0f}%",
+                        "body": f"You've crossed {crossed[-1]}% of your {w['name'].lower()} limit."})
+        # Below 20% an early burst projects "will run out" all the time; the label may say so, the alert waits.
+        if w["pct"] >= 20 and verdict(w["pct"], w["resetsAt"], w["lengthS"], now)["label"] == "Will run out":
+            out.append({"id": f"{w['id']}:{reset}:pace", "title": f"{w['name']} limit: will run out",
+                        "body": f"At this pace you'll hit the {w['name'].lower()} limit before it resets."})
+    return out
+
+
+class Limits:
+    """Last usage answer, cached on disk so restarts don't refetch; fetched on the should_fetch schedule."""
+
+    def __init__(self, cache, read=read_token):
+        self.cache, self.read, self.lock, self.error = Path(cache), read, threading.Lock(), None
+        try:
+            self.state = json.loads(self.cache.read_text())
+        except (OSError, ValueError):
+            self.state = {}
+
+    def _get(self, endpoint, token):
+        req = urllib.request.Request(API + endpoint, headers={
+            "Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20", "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read())
+
+    def _refresh(self, now):
+        s = self.state
+        try:
+            token = self.read()
+            s["usage"], s["fetchedAt"], s["blockedUntil"], self.error = self._get("usage", token), now, None, None
+            if not s.get("profileAt") or now - s["profileAt"] >= PROFILE_EVERY:
+                s["profileAt"] = now  # the plan name is optional: a failed profile fetch waits a day, silently
+                try:
+                    s["profile"] = self._get("profile", token)
+                except Exception:
+                    pass
+        except LoginError as e:
+            self.error = str(e)
+            s["blockedUntil"] = now + GAP_WORKING  # don't run `security` on every page poll
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                try:
+                    after = float(e.headers.get("Retry-After") or BACKOFF)
+                except ValueError:
+                    after = BACKOFF
+                after = max(after, BACKOFF)  # a short Retry-After would let the 60 s polls hammer the endpoint
+                s["blockedUntil"] = now + after
+                self.error = f"Rate limited by Anthropic — retrying in {max(1, round(after / 60))} min"
+            else:
+                self.error = EXPIRED if e.code == 401 else f"Usage API error (HTTP {e.code})"
+                s["blockedUntil"] = now + GAP_WORKING
+        except Exception:  # network, bad JSON, http.client errors: keep the cached values
+            self.error = "Couldn't refresh"
+            s["blockedUntil"] = now + GAP_WORKING
+        try:
+            self.cache.write_text(json.dumps(s))
+        except OSError:
+            pass
+
+    def get(self, now, working):
+        with self.lock:
+            s = self.state
+            if should_fetch(now, s.get("fetchedAt"), working, s.get("blockedUntil")):
+                self._refresh(now)
+            try:
+                windows = decode_limits(s.get("usage") or {})
+                for w in windows:
+                    w.update(verdict(w["pct"], w["resetsAt"], w["lengthS"], now))
+            except (TypeError, ValueError, AttributeError, KeyError):  # an API shape we don't know
+                windows = []
+            return {"windows": windows, "plan": plan_name(s.get("profile")), "updatedAt": s.get("fetchedAt"),
+                    "error": self.error, "alerts": alerts(windows, now)}

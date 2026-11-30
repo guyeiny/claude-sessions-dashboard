@@ -17,6 +17,8 @@ from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import usage
+
 HOME = Path.home()
 SESSIONS_DIR = HOME / ".claude" / "sessions"
 PROJECTS_DIR = HOME / ".claude" / "projects"
@@ -29,6 +31,8 @@ ATTACH_TABS = HERE / "attach-tabs.json"  # jobId -> Orca tab opened by Attach
 ORCA_HOOKS = HOME / "Library" / "Application Support" / "orca" / "agent-hooks" / "last-status.json"
 DESKTOP_DIR = HOME / "Library" / "Application Support" / "Claude"  # Claude Desktop's own state (read-only)
 SCRATCH = "/Library/Application Support/Claude/scratch-workspaces/"  # Desktop "No folder" sessions
+COSTS = usage.CostIndex(PROJECTS_DIR)  # API-equivalent cost per transcript, rescanned incrementally
+LIMITS = usage.Limits(HERE / "usage-cache.json")  # Anthropic usage endpoint, fetched at most every 5/15 min
 
 
 def ps_info(pid):
@@ -248,20 +252,46 @@ def demo_sessions():
     return sessions
 
 
+def asleep_desktop(known):
+    """Unarchived Claude Desktop chats with no running process (Desktop unloads idle chats, so they
+    have no ~/.claude/sessions file). Shaped like registry entries; `known` = hostSessionIds already listed."""
+    out = []
+    for f in (DESKTOP_DIR / "claude-code-sessions").glob("*/*/local_*.json"):
+        try:
+            d = json.loads(f.read_text())
+            if not isinstance(d, dict) or d.get("isArchived") or d.get("sessionId") in known or not d.get("cliSessionId"):
+                continue
+        except (OSError, ValueError):
+            continue
+        out.append({
+            # Cards and actions are keyed by pid; a stable negative one can never match a real process.
+            "pid": -int(d["sessionId"].replace("-", "")[-12:], 16), "asleep": True,
+            "sessionId": d["cliSessionId"], "cwd": d.get("cwd", ""), "name": d.get("title"),
+            "kind": "interactive", "entrypoint": "claude-desktop", "status": "asleep",
+            "hostSessionId": d["sessionId"], "startedAt": d.get("createdAt"), "updatedAt": d.get("lastActivityAt"),
+        })
+    return out
+
+
 def load_sessions():
     if DEMO:
         return demo_sessions()
-    sessions = []
+    sessions, raw = [], []
     for f in sorted(SESSIONS_DIR.glob("*.json")):
         try:
-            s = json.loads(f.read_text())
+            raw.append(json.loads(f.read_text()))
         except (OSError, ValueError):
             continue
+    raw += asleep_desktop({r.get("hostSessionId") for r in raw})
+    COSTS.scan()
+    for s in raw:
         pid = s.get("pid")
-        info = ps_info(pid)
+        info = None if s.get("asleep") else ps_info(pid)
         alive = bool(info and "claude" in info[1].lower())
         tty = info[0] if alive and info[0] not in ("??", "") else None
-        summ = summarize(transcript_path(s.get("cwd", ""), s.get("sessionId", "")), s.get("cwd", ""))
+        tpath = transcript_path(s.get("cwd", ""), s.get("sessionId", ""))
+        summ = summarize(tpath, s.get("cwd", ""))
+        spent = COSTS.file_total(tpath)
         sessions.append({
             "pid": pid,
             "sessionId": s.get("sessionId"),
@@ -280,6 +310,7 @@ def load_sessions():
             "startedAt": s.get("startedAt"),
             "updatedAt": max(filter(None, [s.get("updatedAt"), summ["mtime"]]), default=None),
             "alive": alive,
+            "asleep": bool(s.get("asleep")),
             "tty": tty,
             "firstPrompt": summ["first"],
             "lastPrompt": summ["last"],
@@ -292,6 +323,8 @@ def load_sessions():
             "turns": summ["turns"],
             "toolCalls": summ["toolCalls"],
             "topTools": summ["topTools"],
+            "cost": spent["cost"],
+            "tokens": spent["tokens"],
         })
     for s in sessions:
         # A bg job nobody has parked in a terminal lives only inside the Claude daemon.
@@ -302,6 +335,45 @@ def load_sessions():
         for s in sessions:
             s["attachTab"] = s["headless"] and tabs.get(s["jobId"]) in live
     return sessions
+
+
+def demo_usage(now):
+    d = json.loads((HERE / "demo" / "usage.json").read_text())
+    windows = []
+    for w in d["windows"]:
+        w = {**w, "resetsAt": now + w.pop("resetsInS")}
+        windows.append({**w, **usage.verdict(w["pct"], w["resetsAt"], w["lengthS"], now)})
+    tok = lambda c: round(c * 1.8e6)  # demo tokens: a flat, cache-heavy tokens-per-dollar rate
+    days = [{"date": time.strftime("%Y-%m-%d", time.localtime(now - (6 - i) * 86400)), "cost": c, "tokens": tok(c)}
+            for i, c in enumerate(d["days"])]
+    return {"windows": windows, "plan": d["plan"], "updatedAt": now, "error": None, "alerts": [],
+            "spend": {"today": d["days"][-1], "todayTokens": tok(d["days"][-1]),
+                      "week": sum(d["days"]), "weekTokens": tok(sum(d["days"])), "days": days,
+                      "byProject": [{**p, "tokens": tok(p["cost"])} for p in d["byProject"]],
+                      "byModel": [{**m, "tokenShare": m["share"]} for m in d["byModel"]],
+                      # demo 30/90-day figures: the 7-day ones scaled up
+                      "periods": {str(n): {"cost": sum(d["days"]) * k, "tokens": tok(sum(d["days"]) * k),
+                                           "byProject": [{**p, "cost": p["cost"] * k, "tokens": tok(p["cost"] * k)}
+                                                         for p in d["byProject"]]}
+                                  for n, k in ((7, 1), (30, 4.1), (90, 11.8))}}}
+
+
+def anyone_working():
+    for f in SESSIONS_DIR.glob("*.json"):
+        try:
+            if json.loads(f.read_text()).get("status") == "busy":
+                return True
+        except (OSError, ValueError, AttributeError):
+            continue
+    return False
+
+
+def load_usage():
+    now = time.time()
+    if DEMO:
+        return demo_usage(now)
+    COSTS.scan()
+    return {**LIMITS.get(now, anyone_working()), "spend": COSTS.summary(now, lambda cwd: project_of(cwd, None))}
 
 
 def find(pid):
@@ -337,7 +409,7 @@ def orca_handle(s):
 
 
 def open_session(s):
-    if s["alive"] and s["entrypoint"] == "claude-desktop":
+    if (s["alive"] or s.get("asleep")) and s["entrypoint"] == "claude-desktop":
         if s.get("hostSessionId"):
             subprocess.run(["open", f"claude://code/continue?session={s['hostSessionId']}&source=dashboard"])
             return "Opened conversation in Claude Desktop"
@@ -465,6 +537,8 @@ def launch_in_terminal(cwd, cmd, title):
 
 
 def close_session(s):
+    if s.get("asleep"):
+        return "Asleep chats can't be closed; archive them in Claude Desktop"
     if not s["alive"]:
         (SESSIONS_DIR / f"{s['pid']}.json").unlink(missing_ok=True)
         return "Removed stale entry"
@@ -496,6 +570,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, html, "text/html; charset=utf-8")
         elif path == "/api/sessions":
             self.send(200, json.dumps(load_sessions()))
+        elif path == "/api/usage":
+            self.send(200, json.dumps(load_usage()))
         else:
             self.send(404, '{"error":"not found"}')
 
@@ -503,7 +579,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Token") != TOKEN:
             return self.send(403, '{"error":"bad token"}')
         parts = self.path.strip("/").split("/")  # api/<action>/<pid>
-        if len(parts) != 3 or parts[0] != "api" or not parts[2].isdigit():
+        # Asleep Desktop chats carry a negative stand-in pid (see asleep_desktop), so allow a leading minus.
+        if len(parts) != 3 or parts[0] != "api" or not re.fullmatch(r"-?\d+", parts[2]):
             return self.send(404, '{"error":"not found"}')
         s = find(int(parts[2]))
         if not s:
