@@ -21,6 +21,7 @@ PRICES = {
     "haiku": (1, 5, 1.25, 0.10),
 }
 DAY = 86400
+PERIODS = (7, 30, 90)  # spend periods the sidebar can switch between
 
 
 def cost(model, t):
@@ -107,25 +108,47 @@ class CostIndex:
         today = datetime.fromtimestamp(now).date()
         days = [datetime.fromtimestamp(now - i * DAY).date() for i in range(6, -1, -1)]
         by_day, by_project, by_model = defaultdict(float), defaultdict(float), defaultdict(float)
+        tok_day, tok_project, tok_model = defaultdict(int), defaultdict(int), defaultdict(int)
+        # Selectable periods (calendar days ending today): {days: {project: [cost, tokens]}}
+        periods = {p: defaultdict(lambda: [0.0, 0]) for p in PERIODS}
         seen = set()  # a resumed session repeats lines in a new transcript
         for _, _, recs in self._snapshot().values():
             for rid, (ts, model, t, cwd) in recs.items():
-                if rid in seen or now - ts > 30 * DAY:
+                if rid in seen or now - ts > max(PERIODS) * DAY:
                     continue
                 seen.add(rid)
-                c = cost(model, t)
-                by_model[model.removeprefix("claude-")] += c
+                c, n, m = cost(model, t), sum(t.values()), model.removeprefix("claude-")
                 d = datetime.fromtimestamp(ts).date()
+                age = (today - d).days
+                for p in PERIODS:
+                    if age < p:
+                        acc = periods[p][project_of(cwd)]
+                        acc[0] += c
+                        acc[1] += n
+                if now - ts > 30 * DAY:
+                    continue
+                by_model[m] += c
+                tok_model[m] += n
                 if d in days:
+                    p = project_of(cwd)
                     by_day[d] += c
-                    by_project[project_of(cwd)] += c
-        total30 = sum(by_model.values()) or 1
+                    tok_day[d] += n
+                    by_project[p] += c
+                    tok_project[p] += n
+        total30, tok30 = sum(by_model.values()) or 1, sum(tok_model.values()) or 1
         return {
             "today": by_day[today],
+            "todayTokens": tok_day[today],
             "week": sum(by_day[d] for d in days),
-            "days": [{"date": d.isoformat(), "cost": by_day[d]} for d in days],
-            "byProject": [{"name": n, "cost": c} for n, c in sorted(by_project.items(), key=lambda x: -x[1])],
-            "byModel": [{"name": n, "share": round(c / total30 * 100)}
+            "weekTokens": sum(tok_day[d] for d in days),
+            "days": [{"date": d.isoformat(), "cost": by_day[d], "tokens": tok_day[d]} for d in days],
+            "byProject": [{"name": n, "cost": c, "tokens": tok_project[n]}
+                          for n, c in sorted(by_project.items(), key=lambda x: -x[1])],
+            "periods": {str(p): {"cost": sum(v[0] for v in projs.values()), "tokens": sum(v[1] for v in projs.values()),
+                                 "byProject": [{"name": k, "cost": v[0], "tokens": v[1]}
+                                               for k, v in sorted(projs.items(), key=lambda x: -x[1][0])]}
+                        for p, projs in periods.items()},
+            "byModel": [{"name": n, "share": round(c / total30 * 100), "tokenShare": round(tok_model[n] / tok30 * 100)}
                         for n, c in sorted(by_model.items(), key=lambda x: -x[1]) if c > 0],
         }
 

@@ -343,11 +343,19 @@ def demo_usage(now):
     for w in d["windows"]:
         w = {**w, "resetsAt": now + w.pop("resetsInS")}
         windows.append({**w, **usage.verdict(w["pct"], w["resetsAt"], w["lengthS"], now)})
-    days = [{"date": time.strftime("%Y-%m-%d", time.localtime(now - (6 - i) * 86400)), "cost": c}
+    tok = lambda c: round(c * 1.8e6)  # demo tokens: a flat, cache-heavy tokens-per-dollar rate
+    days = [{"date": time.strftime("%Y-%m-%d", time.localtime(now - (6 - i) * 86400)), "cost": c, "tokens": tok(c)}
             for i, c in enumerate(d["days"])]
     return {"windows": windows, "plan": d["plan"], "updatedAt": now, "error": None, "alerts": [],
-            "spend": {"today": d["days"][-1], "week": sum(d["days"]), "days": days,
-                      "byProject": d["byProject"], "byModel": d["byModel"]}}
+            "spend": {"today": d["days"][-1], "todayTokens": tok(d["days"][-1]),
+                      "week": sum(d["days"]), "weekTokens": tok(sum(d["days"])), "days": days,
+                      "byProject": [{**p, "tokens": tok(p["cost"])} for p in d["byProject"]],
+                      "byModel": [{**m, "tokenShare": m["share"]} for m in d["byModel"]],
+                      # demo 30/90-day figures: the 7-day ones scaled up
+                      "periods": {str(n): {"cost": sum(d["days"]) * k, "tokens": tok(sum(d["days"]) * k),
+                                           "byProject": [{**p, "cost": p["cost"] * k, "tokens": tok(p["cost"] * k)}
+                                                         for p in d["byProject"]]}
+                                  for n, k in ((7, 1), (30, 4.1), (90, 11.8))}}}
 
 
 def anyone_working():
