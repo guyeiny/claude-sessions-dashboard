@@ -46,18 +46,21 @@ func freePort() -> Int {
     return Int(UInt16(bigEndian: addr.sin_port))
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     var window: NSWindow!
     var webView: WKWebView!
     var server: Process?
     var url: URL!
     var statusItem: NSStatusItem!
+    var lastUsage: [String: Any]?
     var hotKey: EventHotKeyRef?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMenu()
         setupStatusItem()
-        webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(self, name: "limitView")  // the page's Remaining / Used switch
+        webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
@@ -170,8 +173,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }.resume()
     }
 
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        UserDefaults.standard.set(message.body as? String == "remaining", forKey: "limitRemaining")
+        showUsage(lastUsage)
+    }
+
     func showUsage(_ obj: [String: Any]?) {
+        lastUsage = obj
+        let remaining = UserDefaults.standard.bool(forKey: "limitRemaining")
         let pcts = ((obj?["windows"] as? [[String: Any]]) ?? []).prefix(2).compactMap { ($0["pct"] as? NSNumber)?.intValue }
+            .map { remaining ? max(0, 100 - $0) : $0 }
         let title = pcts.isEmpty || obj?["error"] is String ? "" : pcts.map { "\($0)%" }.joined(separator: " · ")
         statusItem.button?.title = title.isEmpty ? "" : " " + title
         for a in (obj?["alerts"] as? [[String: Any]]) ?? [] { notify(a) }
