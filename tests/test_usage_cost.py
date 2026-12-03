@@ -105,9 +105,11 @@ class CostTests(unittest.TestCase):
         self.assertEqual(s["byModel"][0]["tokenShare"], 50)
         p = s["periods"]
         self.assertAlmostEqual(p["7"]["cost"], 18.0)
-        self.assertAlmostEqual(p["30"]["cost"], 18.0)  # the 40-day-old haiku line only counts in 90
-        self.assertEqual((p["30"]["tokens"], p["90"]["tokens"]), (2 * M, 3 * M))
-        self.assertEqual([x["name"] for x in p["90"]["byProject"]], ["P/a", "P/b", "P/c"])
+        self.assertAlmostEqual(p["30"]["cost"], 18.0)  # the 40-day-old haiku line is past every period
+        self.assertEqual((p["1"]["tokens"], p["30"]["tokens"]), (M, 2 * M))
+        self.assertEqual([x["name"] for x in p["30"]["byProject"]], ["P/a", "P/b"])
+        self.assertEqual([m["name"] for m in p["1"]["byModel"]], ["opus-5-5"])
+        self.assertEqual([m["share"] for m in p["7"]["byModel"]], [83, 17])
 
 
 if __name__ == "__main__":

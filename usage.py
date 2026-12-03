@@ -21,7 +21,7 @@ PRICES = {
     "haiku": (1, 5, 1.25, 0.10),
 }
 DAY = 86400
-PERIODS = (7, 30, 90)  # spend periods the sidebar can switch between
+PERIODS = (1, 7, 30)  # spend periods the sidebar can switch between (1 = today)
 
 
 def cost(model, t):
@@ -105,12 +105,18 @@ class CostIndex:
                 "tokens": sum(sum(t.values()) for _, _, t, _ in recs)}
 
     def summary(self, now, project_of):
+        def shares(models):  # {model: [cost, tokens]} -> [{name, share, tokenShare}] by cost
+            tc, tt = sum(v[0] for v in models.values()) or 1, sum(v[1] for v in models.values()) or 1
+            return [{"name": n, "share": round(v[0] / tc * 100), "tokenShare": round(v[1] / tt * 100)}
+                    for n, v in sorted(models.items(), key=lambda x: -x[1][0]) if v[0] > 0]
+
         today = datetime.fromtimestamp(now).date()
         days = [datetime.fromtimestamp(now - i * DAY).date() for i in range(6, -1, -1)]
         by_day, by_project, by_model = defaultdict(float), defaultdict(float), defaultdict(float)
         tok_day, tok_project, tok_model = defaultdict(int), defaultdict(int), defaultdict(int)
-        # Selectable periods (calendar days ending today): {days: {project: [cost, tokens]}}
+        # Selectable periods (calendar days ending today): {days: {project: [cost, tokens]}}, same for models
         periods = {p: defaultdict(lambda: [0.0, 0]) for p in PERIODS}
+        pmodels = {p: defaultdict(lambda: [0.0, 0]) for p in PERIODS}
         seen = set()  # a resumed session repeats lines in a new transcript
         for _, _, recs in self._snapshot().values():
             for rid, (ts, model, t, cwd) in recs.items():
@@ -123,6 +129,9 @@ class CostIndex:
                 for p in PERIODS:
                     if age < p:
                         acc = periods[p][project_of(cwd)]
+                        acc[0] += c
+                        acc[1] += n
+                        acc = pmodels[p][m]
                         acc[0] += c
                         acc[1] += n
                 if now - ts > 30 * DAY:
@@ -146,7 +155,8 @@ class CostIndex:
                           for n, c in sorted(by_project.items(), key=lambda x: -x[1])],
             "periods": {str(p): {"cost": sum(v[0] for v in projs.values()), "tokens": sum(v[1] for v in projs.values()),
                                  "byProject": [{"name": k, "cost": v[0], "tokens": v[1]}
-                                               for k, v in sorted(projs.items(), key=lambda x: -x[1][0])]}
+                                               for k, v in sorted(projs.items(), key=lambda x: -x[1][0])],
+                                 "byModel": shares(pmodels[p])}
                         for p, projs in periods.items()},
             "byModel": [{"name": n, "share": round(c / total30 * 100), "tokenShare": round(tok_model[n] / tok30 * 100)}
                         for n, c in sorted(by_model.items(), key=lambda x: -x[1]) if c > 0],

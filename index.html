@@ -116,7 +116,7 @@
   .unit button { border: 0; background: none; padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit;
     color: var(--faint); cursor: pointer; transition: color .2s; }
   .unit button:hover, .period:hover { color: var(--text); }
-  .period { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; transition: color .2s; }
+  .period { border: 0; background: none; padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; color: var(--accent); cursor: pointer; transition: color .2s; }
   .unit button[aria-pressed="true"] { color: var(--accent); }
   .ubars { display: flex; justify-content: space-between; align-items: flex-end; height: 44px; margin: 10px 2px 16px; }
   .ubars div { width: 22px; border-radius: 3px 3px 1px 1px; background: var(--border-strong); position: relative; }
@@ -314,8 +314,12 @@ let collapsed = new Set(store.get("collapsed", []));
 let usageData = null;  // last /api/usage answer
 let showAsleep = false;  // show Desktop chats with no running process; off on every load, not saved
 let large = store.get("large", false);  // larger text in the sidebar and cards
-let spendDays = store.get("spendDays", 7);  // spend period: 7, 30 or 90 days (server's `periods`)
+let spendDays = [1, 7, 30].includes(store.get("spendDays")) ? store.get("spendDays") : 7;  // spend period: 1 (today), 7 or 30 days (server's `periods`)
 const period = () => usageData?.spend.periods?.[spendDays];
+const periodName = () => spendDays === 1 ? "Today" : spendDays + " days";
+const periodBtn = () => `<button class="period" data-period title="Click to switch between today, 7 and 30 days">${periodName()}</button>`;
+let limitView = store.get("limitView", "used");  // limits as "used" or "remaining" percent; the Mac app's menu bar follows it
+const tellApp = () => window.webkit?.messageHandlers?.limitView?.postMessage(limitView);
 let spendUnit = store.get("spendUnit", "cost");  // sidebar spend and project headers in "cost" ($) or "tokens"
 
 const ICON = {
@@ -427,25 +431,27 @@ function renderUsage() {
   const notes = [];
   if (u.error) notes.push(esc(u.error));
   if (u.updatedAt && Date.now() / 1000 - u.updatedAt > 20 * 60) notes.push(`Limits updated ${ago(u.updatedAt * 1000)}`);
+  const rem = limitView === "remaining", shown = p => rem ? Math.max(0, 100 - p) : p;
   const limits = u.windows.map(w => `<div class="u-card">
-      <div class="lim-top"><span class="lim-name">${esc(w.name)}</span><span class="lim-pct">${Math.round(w.pct)}%</span></div>
-      <div class="ubar" title="The tick is where an even pace would be now"><i style="width:${Math.min(100, w.pct)}%;background:${level(w.pct)}"></i>${w.resetsAt ? `<b style="left:${w.elapsed}%"></b>` : ""}</div>
+      <div class="lim-top"><span class="lim-name">${esc(w.name)}</span><span class="lim-pct">${Math.round(shown(w.pct))}%${rem ? " left" : ""}</span></div>
+      <div class="ubar" title="The tick is where an even pace would be now"><i style="width:${Math.min(100, shown(w.pct))}%;background:${level(w.pct)}"></i>${w.resetsAt ? `<b style="left:${shown(w.elapsed)}%"></b>` : ""}</div>
       <div class="lim-foot"><span class="${VERDICT[w.label] || ""}" title="${w.pace > 0 ? "▲" : "▼"}${Math.abs(Math.round(w.pace))}% vs. an even pace">${esc(w.label)}</span>
         ${w.resetsAt ? `<span title="Resets ${esc(clock(w.resetsAt))}">↻ ${resetIn(w.resetsAt)}</span>` : ""}</div>
     </div>`).join("");
   const sp = u.spend, tk = spendUnit === "tokens", max = Math.max(...sp.days.map(spendOf), 1e-9);
   const bars = sp.days.map((d, i) => `<div class="${i === sp.days.length - 1 ? "today" : ""}" style="height:${Math.max(3, spendOf(d) / max * 44)}px"
       title="${esc(d.date)} · ${money(d.cost)} · ${fmtTokens(d.tokens)}"><span>${new Date(d.date + "T12:00").toLocaleDateString([], { weekday: "narrow" })}</span></div>`).join("");
-  const per = period() || { cost: sp.week, tokens: sp.weekTokens, byProject: sp.byProject };
+  const per = period() || { cost: sp.week, tokens: sp.weekTokens, byProject: sp.byProject, byModel: sp.byModel };
+  const models = per.byModel || sp.byModel;
   const projects = [...per.byProject].sort((a, b) => spendOf(b) - spendOf(a)).slice(0, 8);
   el.innerHTML = `${notes.map(n => `<div class="u-note">${n}</div>`).join("")}
-    ${limits ? `<h3>Limits</h3>${limits}` : ""}
+    ${limits ? `<h3 class="unit" role="group" aria-label="Show limits as">Limits · <button data-limit="remaining" aria-pressed="${rem}">Remaining</button> / <button data-limit="used" aria-pressed="${!rem}">Used</button></h3>${limits}` : ""}
     <h3 class="unit" role="group" aria-label="Show spend as">
       <button data-unit="cost" aria-pressed="${!tk}">Spend</button> / <button data-unit="tokens" aria-pressed="${tk}">Tokens</button></h3>
     <div class="u-card"><div class="spend-row"><span>Today</span><span class="big">${fmtSpend(tk ? sp.todayTokens : sp.today)}</span></div>
-      <div class="spend-row"><button class="period" data-period title="Click to switch between 7, 30 and 90 days">${spendDays} days ▾</button><b>${fmtSpend(spendOf(per))}</b></div><div class="ubars">${bars}</div></div>
-    ${projects.length ? `<h3>By project · ${spendDays} days</h3>${shareRows(projects.map(p => [p.name.replace(/^~\/(.*\/)?/, ""), spendOf(p)]), fmtSpend)}` : ""}
-    ${sp.byModel.length ? `<h3>By model · 30 days</h3>${shareRows(sp.byModel.map(m => [m.name, tk ? m.tokenShare : m.share]), v => v + "%")}` : ""}
+      <div class="spend-row">${periodBtn()}<b>${fmtSpend(spendOf(per))}</b></div><div class="ubars">${bars}</div></div>
+    ${projects.length ? `<h3>By project · ${periodBtn()}</h3>${shareRows(projects.map(p => [p.name.replace(/^~\/(.*\/)?/, ""), spendOf(p)]), fmtSpend)}` : ""}
+    ${models.length ? `<h3>By model · ${periodBtn()}</h3>${shareRows(models.map(m => [m.name, tk ? m.tokenShare : m.share]), v => v + "%")}` : ""}
     <h3>Plan</h3><div class="plan">${u.plan ? esc(u.plan) + "<br>" : ""}Costs are API-equivalent estimates.</div>`;
 }
 
@@ -528,7 +534,7 @@ function render() {
     const id = `${mode}:${k}`;
     const dots = items.map(s => `<i style="--dot:${STATUS[statusOf(s)].color}" title="${esc(s.name)}"></i>`).join("");
     const per = period(), proj = mode === "project" && per?.byProject.find(p => p.name === k);
-    const cost = proj ? `<span class="group-cost" title="This project's share of the last ${spendDays} days"><b>${fmtSpend(spendOf(proj))}</b> ${spendDays} days
+    const cost = proj ? `<span class="group-cost" title="This project's share of ${spendDays === 1 ? "today" : `the last ${spendDays} days`}"><b>${fmtSpend(spendOf(proj))}</b> ${periodName().toLowerCase()}
         <span class="track"><i style="width:${spendOf(proj) / (spendOf(per) || 1) * 100}%"></i></span> ·</span>` : "";
     const head = mode === "none" ? "" : `<button class="group-head" data-group="${esc(id)}" aria-expanded="${!collapsed.has(id)}">
         ${ICON.chev}<span class="group-name">${esc(k)}</span><span class="count">${items.length}</span>
@@ -646,12 +652,14 @@ function syncCompact() {
 syncCompact();
 document.getElementById("compact").addEventListener("click", () => { compact = !compact; store.set("compact", compact); syncCompact(); });
 document.getElementById("usage").addEventListener("click", e => {
-  const b = e.target.closest("button[data-unit], button[data-period]");
+  const b = e.target.closest("button[data-unit], button[data-period], button[data-limit]");
   if (!b) return;
   if (b.dataset.unit) { spendUnit = b.dataset.unit; store.set("spendUnit", spendUnit); }
-  else { spendDays = { 7: 30, 30: 90 }[spendDays] || 7; store.set("spendDays", spendDays); }
+  else if (b.dataset.limit) { limitView = b.dataset.limit; store.set("limitView", limitView); tellApp(); }
+  else { spendDays = { 1: 7, 7: 30 }[spendDays] || 1; store.set("spendDays", spendDays); }
   renderUsage(); if (mode === "project") render();
 });
+tellApp();
 document.getElementById("asleep").addEventListener("click", () => {
   showAsleep = !showAsleep; syncAsleep(); render();
 });
